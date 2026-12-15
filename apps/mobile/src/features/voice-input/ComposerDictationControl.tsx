@@ -5,6 +5,7 @@ import { useGT } from "gt-react-native";
 import { memo, use, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  I18nManager,
   Linking,
   Platform,
   Pressable,
@@ -26,6 +27,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import type { HoldToSendTouchHandlers } from "./useHoldToSendGesture";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
@@ -134,26 +136,57 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: {
   );
 });
 
-const LEVEL_PILL_WIDTH = 160;
 const LEVEL_PILL_BAR_HEIGHT = 20;
 
-/** The level for a draft that already had text when dictation began, floated above the composer. */
 export function ComposerDictationLevelPill(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly audioLevels: SharedValue<ReadonlyArray<number>> | null;
+  readonly showHint?: boolean;
+  readonly cancelArmed?: boolean;
 }) {
+  const gt = useGT();
+  const armed = props.cancelArmed === true;
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       pointerEvents="none"
-      className="items-center"
+      className="self-center"
+      style={{
+        width: props.audioLevels ? "100%" : "auto",
+        maxWidth: props.showHint ? 340 : 184,
+      }}
     >
       <ComposerSurface
         animateLayout={false}
         style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
       >
-        <View className="h-9 flex-row items-center" style={{ width: LEVEL_PILL_WIDTH }}>
-          <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
+        <View className="min-h-9 flex-row items-center gap-2">
+          {props.audioLevels ? (
+            <View className="min-w-[36px] flex-1 flex-row">
+              <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
+            </View>
+          ) : null}
+          {props.showHint ? (
+            <View className="min-w-0 shrink flex-row items-center gap-1">
+              <SymbolView
+                name={armed ? "trash" : I18nManager.isRTL ? "chevron.right" : "chevron.left"}
+                size={14}
+                type="monochrome"
+                tintColorClassName={armed ? "accent-danger-foreground" : "accent-icon-muted"}
+              />
+              <Text
+                className={cn(
+                  "shrink text-sm",
+                  armed ? "text-danger-foreground" : "text-foreground-muted",
+                )}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                {armed ? gt`Release to cancel` : gt`Slide to cancel`}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </ComposerSurface>
     </View>
@@ -168,12 +201,29 @@ function VoiceActionButton(props: {
   readonly loading?: boolean;
   readonly onPress: () => void;
   readonly onCancel?: (() => void) | undefined;
+  readonly holdHandlers?: HoldToSendTouchHandlers | undefined;
 }) {
   const { scale } = useAndroidControlSizing();
   const gt = useGT();
   const loading = props.loading === true;
   const touchIcon = useRef<AppSymbolName | null>(null);
+  const startedHold = useRef(false);
+  const activeTouchId = useRef<number | null>(null);
   const iconSize = Math.round((props.size === "large" ? 24 : 20) * scale);
+
+  const releaseActiveTouch = (event: {
+    readonly nativeEvent: {
+      readonly identifier?: number;
+      readonly changedTouches?: ReadonlyArray<{ readonly identifier: number }>;
+    };
+  }) => {
+    const ownedTouchId = activeTouchId.current;
+    if (ownedTouchId === null) return;
+    const ended =
+      event.nativeEvent.identifier === ownedTouchId ||
+      event.nativeEvent.changedTouches?.some((item) => item.identifier === ownedTouchId) === true;
+    if (ended) activeTouchId.current = null;
+  };
 
   return (
     <Pressable
@@ -190,12 +240,33 @@ function VoiceActionButton(props: {
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === "cancel") props.onCancel?.();
       }}
-      onLongPress={props.onCancel}
+      onLongPress={
+        props.onCancel
+          ? () => {
+              if (!startedHold.current) props.onCancel?.();
+            }
+          : undefined
+      }
       disabled={props.disabled && !loading}
-      onTouchStart={() => {
+      onTouchStart={(event) => {
+        if (activeTouchId.current !== null) return;
+        const identifier = event.nativeEvent.identifier;
+        activeTouchId.current = typeof identifier === "number" ? identifier : null;
+        // Pressable can fire both callbacks after the mic has already changed to Stop.
+        startedHold.current = props.holdHandlers?.onTouchStart(event) === true;
         touchIcon.current = props.disabled ? null : props.icon;
       }}
+      onTouchMove={props.holdHandlers?.onTouchMove}
+      onTouchEnd={(event) => {
+        releaseActiveTouch(event);
+        props.holdHandlers?.onTouchEnd(event);
+      }}
+      onTouchCancel={(event) => {
+        releaseActiveTouch(event);
+        props.holdHandlers?.onTouchCancel(event);
+      }}
       onPress={(event) => {
+        if (startedHold.current && "touches" in event.nativeEvent) return;
         // Keep the native button focused, but never let a cancelled Stop gesture start the mic.
         if (typeof event.nativeEvent.identifier === "number" && touchIcon.current !== props.icon)
           return;
@@ -203,16 +274,19 @@ function VoiceActionButton(props: {
       }}
       style={{ opacity: props.disabled && !props.loading ? 0.4 : 1 }}
     >
-      {props.loading ? (
-        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-      ) : (
-        <SymbolView
-          name={props.icon}
-          size={iconSize}
-          tintColorClassName="accent-icon"
-          type="monochrome"
-        />
-      )}
+      {/* Keep Pressable as the Fabric touch target when the icon swaps to the spinner during a hold. */}
+      <View pointerEvents="none">
+        {props.loading ? (
+          <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        ) : (
+          <SymbolView
+            name={props.icon}
+            size={iconSize}
+            tintColorClassName="accent-icon"
+            type="monochrome"
+          />
+        )}
+      </View>
     </Pressable>
   );
 }
@@ -284,6 +358,7 @@ export function ComposerDictationButton(props: {
   readonly state: VoiceInputState;
   readonly statusLabel: string | null;
   readonly rawAudio?: boolean;
+  readonly holdHandlers?: HoldToSendTouchHandlers | undefined;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly onStart: () => void;
@@ -328,6 +403,7 @@ export function ComposerDictationButton(props: {
       disabled={busy || (!recording && props.disabled)}
       icon={recording ? "stop.fill" : "mic"}
       loading={busy}
+      holdHandlers={props.holdHandlers}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={
         recording

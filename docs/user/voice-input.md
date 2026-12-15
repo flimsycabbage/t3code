@@ -6,6 +6,8 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
 
+On mobile, turn on **Raw audio**, then **Settings → Voice → Hold to send**. In a thread, hold the microphone to record and release to send. To discard, slide until you see **Release to cancel**, then lift your finger. A quick tap, or releasing before recording has started, keeps recording until you press **Stop** or **Send**. If the model doesn’t support audio, releasing after a hold puts the transcript in your draft for review.
+
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
 
 - Codex sends audio to models that advertise audio input.

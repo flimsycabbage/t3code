@@ -129,7 +129,8 @@ import {
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
+import { holdToSendEnabledAtom, rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
+import { useHoldToSendGesture } from "../voice-input/useHoldToSendGesture";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
@@ -470,6 +471,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     offersSideChat: props.offersSideChat === true,
   });
   const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
+  const holdToSendEnabled = useAtomValue(holdToSendEnabledAtom);
   const showingAudioHint = useRef(false);
   const closeInspectorSheet = use(InspectorSheetContext);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -744,6 +746,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const draftKey = composerDraftKey;
     voiceInput.queueSend(() => setReleasedDictationSend({ draftKey, followUp }));
   };
+  const holdToSend = useHoldToSendGesture({
+    enabled: holdToSendEnabled && voiceInput.isAvailable && !isSubmissionLocked,
+    ownerKey: composerDraftKey,
+    state: voiceInput.state,
+    rawAudioActive: voiceInput.rawAudio,
+    canSendAfterDictation,
+    onStart: startVoiceInput,
+    onSend: handleDictationSend,
+    onStop: voiceInput.stop,
+    onCancel: voiceInput.discard,
+  });
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
@@ -909,9 +922,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               onSelect={composerMenu.onSelect}
             />
           </ComposerPopoverAnchor>
-        ) : showDictationLevel && voiceInput.draftHadText ? (
+        ) : holdToSend.showHint || (showDictationLevel && voiceInput.draftHadText) ? (
           <ComposerPopoverAnchor passthrough>
-            <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
+            <ComposerDictationLevelPill
+              audioLevels={voiceInput.draftHadText ? voiceInput.audioLevels : null}
+              showHint={holdToSend.showHint}
+              cancelArmed={holdToSend.cancelArmed}
+            />
           </ComposerPopoverAnchor>
         ) : null}
 
@@ -1239,6 +1256,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked}
+                  holdHandlers={holdToSend.handlers}
                   onStart={startVoiceInput}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}

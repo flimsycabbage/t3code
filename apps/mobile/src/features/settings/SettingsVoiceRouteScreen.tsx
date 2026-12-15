@@ -372,6 +372,23 @@ export function SettingsVoiceRouteScreen() {
               disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
               onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
             />
+            <SettingsSwitchRow
+              label={gt`Hold to send`}
+              subtitle={gt`Hold the microphone to record, then release to send. If the model doesn’t support audio, the transcript goes in your draft.`}
+              value={
+                AsyncResult.isSuccess(preferences) && preferences.value.holdToSendEnabled === true
+              }
+              disabled={
+                !AsyncResult.isSuccess(preferences) ||
+                preferences.waiting ||
+                preferences.value.dictationEnabled === false ||
+                preferences.value.rawAudioEnabled !== true
+              }
+              onValueChange={(holdToSendEnabled) => {
+                void savePreferences({ holdToSendEnabled });
+                if (holdToSendEnabled && permission === "ask") requestPermission();
+              }}
+            />
           </SettingsSection>
         ) : null}
         <SettingsSection>
