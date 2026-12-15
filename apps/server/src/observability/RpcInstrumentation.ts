@@ -227,6 +227,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.assetsCreateUrl]: "workspace",
   [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
   [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",
+  [WS_METHODS.attachmentsTranscribeVoice]: "workspace",
+  [WS_METHODS.attachmentsSubscribeVoiceCaption]: "workspace",
   [WS_METHODS.attachmentsDelete]: "workspace",
   [WS_METHODS.providerUploadFeedback]: "provider",
   [WS_METHODS.mcpAppsCallTool]: "provider",

@@ -183,6 +183,7 @@ export interface Preferences {
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly dictationEnabled?: boolean;
   readonly rawAudioEnabled?: boolean;
+  readonly voiceCaptionsEnabled?: boolean;
   readonly holdToSendEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
@@ -305,6 +306,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     microphones?: ReadonlyArray<MicrophoneEntry>;
     dictationEnabled?: boolean;
     rawAudioEnabled?: boolean;
+    voiceCaptionsEnabled?: boolean;
     holdToSendEnabled?: boolean;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
@@ -480,6 +482,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.rawAudioEnabled === "boolean") {
     preferences.rawAudioEnabled = parsed.rawAudioEnabled;
+  }
+  if (typeof parsed.voiceCaptionsEnabled === "boolean") {
+    preferences.voiceCaptionsEnabled = parsed.voiceCaptionsEnabled;
   }
   if (typeof parsed.holdToSendEnabled === "boolean") {
     preferences.holdToSendEnabled = parsed.holdToSendEnabled;

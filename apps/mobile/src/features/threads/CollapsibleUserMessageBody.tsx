@@ -17,6 +17,8 @@ const isTallEnoughToFold = (height: number) => height >= FOLDED_HEIGHT * 2;
 
 export function CollapsibleUserMessageBody(props: {
   readonly collapsible: boolean;
+  readonly caption?: boolean;
+  readonly mutedOnScreen?: boolean;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
@@ -66,8 +68,20 @@ export function CollapsibleUserMessageBody(props: {
           onPress={props.onToggle}
           className="mt-1.5 min-h-11 items-end justify-center active:opacity-70"
         >
-          <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
-            {props.expanded ? <T>Show less</T> : <T>Show full message</T>}
+          <Text
+            className={
+              props.mutedOnScreen
+                ? "font-t3-medium text-xs text-foreground-muted"
+                : "font-t3-medium text-xs text-user-bubble-foreground-muted"
+            }
+          >
+            {props.expanded ? (
+              <T>Show less</T>
+            ) : props.caption ? (
+              <T>Show more</T>
+            ) : (
+              <T>Show full message</T>
+            )}
           </Text>
         </Pressable>
       ) : null}

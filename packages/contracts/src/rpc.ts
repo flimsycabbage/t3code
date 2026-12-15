@@ -154,6 +154,12 @@ import {
   PersistChatAttachmentsResult,
 } from "./chatAttachment.ts";
 import {
+  VoiceCaptionState,
+  VoiceCaptionError,
+  TranscribeVoiceAttachmentInput,
+  SubscribeVoiceCaptionInput,
+} from "./voiceCaption.ts";
+import {
   OrchestrationGetFullThreadDiffError,
   OrchestrationGetTurnDiffError,
 } from "./checkpointDiff.ts";
@@ -548,6 +554,8 @@ export const WS_METHODS = {
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
+  attachmentsTranscribeVoice: "attachments.transcribeVoice",
+  attachmentsSubscribeVoiceCaption: "attachments.subscribeVoiceCaption",
 
   mcpAppsCallTool: "mcpApps.callTool",
   mcpAppsToolInfo: "mcpApps.toolInfo",
@@ -1941,6 +1949,21 @@ const WsAttachmentsCreateUploadUrlRpc = Rpc.make(WS_METHODS.attachmentsCreateUpl
   error: Schema.Union([AttachmentUploadSigningKeyError, EnvironmentAuthorizationError]),
 });
 
+const WsAttachmentsTranscribeVoiceRpc = Rpc.make(WS_METHODS.attachmentsTranscribeVoice, {
+  payload: TranscribeVoiceAttachmentInput,
+  error: Schema.Union([VoiceCaptionError, EnvironmentAuthorizationError]),
+});
+
+const WsAttachmentsSubscribeVoiceCaptionRpc = Rpc.make(
+  WS_METHODS.attachmentsSubscribeVoiceCaption,
+  {
+    payload: SubscribeVoiceCaptionInput,
+    success: VoiceCaptionState,
+    stream: true,
+    error: Schema.Union([VoiceCaptionError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsAttachmentsDeleteRpc = Rpc.make(WS_METHODS.attachmentsDelete, {
   payload: AttachmentDeleteInput,
   error: EnvironmentAuthorizationError,
@@ -2892,6 +2915,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,
   WsAttachmentsDeleteRpc,
+  WsAttachmentsTranscribeVoiceRpc,
+  WsAttachmentsSubscribeVoiceCaptionRpc,
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,

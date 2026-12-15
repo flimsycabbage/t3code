@@ -7921,7 +7921,13 @@
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
   "1bd9dfcadea4c554": ["Running ", ["groups"]],
   "5caab9cd43475707": ["Waiting on you · ", ["kind"]],
-  "ece450a743ee54dc": ["Waiting on you · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Waiting on you · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Needs you",
   "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
   "d0a56145cb89b208": "Waiting on a subagent",
@@ -12036,6 +12042,7 @@
   ],
   "8555dc2bbbcff497": "Dictation on this device needs Android 12 or later and Google speech services that support your language. Your keyboard’s voice typing is separate.",
   "f643b88554b29310": "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
+  "d9b05db0cf39f748": "Adds a transcript under recordings you send from this device. The thread’s computer transcribes them. The agent only gets the audio.",
   "021b023373fce9de": "Hold the microphone to record, then release to send. If the model doesn’t support audio, the transcript goes in your draft.",
   "e24e7413a7f190ff": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.",
   "a8d3f1c412a28aa6": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.",
@@ -12102,6 +12109,7 @@
   "6bf89f76f3c14957": "tabs",
   "7dfe676a6cb0b4da": "reorder",
   "de082c52595ec918": "hide tabs",
+  "2bded50e714e9581": "Transcribe sent recordings",
   "142ae67812a7725c": "Hold to send",
   "b4c6180d93ec8095": "transcribe on",
   "72040d29ddaad9b9": "this device",
@@ -12188,6 +12196,7 @@
     }
   ],
   "43c5fbd02c6f330a": "Show less",
+  "58a56cb3f0905132": "Show more",
   "918cd5477d0c0e9b": "Show full message",
   "4be158f9c86c2b99": "No matching mentions.",
   "9202658afc17a39b": "No skills found.",
@@ -12583,6 +12592,8 @@
   "e068ab7312d3a55a": "Context handoff pending",
   "0eacc25529bfcee6": "Loading skipped activity…",
   "b305d7ec9afe74c5": "Load skipped activity",
+  "3a3db578eb715382": "Transcribing…",
+  "9bd0e91c7f40b683": "Couldn’t transcribe",
   "ded43a280aed9f20": "Open thread",
   "5097fdc4275cdf52": "Automation",
   "7635dd64bbbe10ec": "Open automation",
@@ -13410,7 +13421,14 @@
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",

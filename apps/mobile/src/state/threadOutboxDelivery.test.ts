@@ -92,8 +92,17 @@ vi.mock("./workspace", () => ({ workspaceConnections: {} }));
 
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
+  return {
+    serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) },
+    environmentServerConfigsAtom: Atom.make(new Map()),
+  };
 });
+
+vi.mock("./attachments", () => ({
+  attachmentEnvironment: {
+    transcribeVoiceAttachment: { label: "transcribe", run: () => Effect.void },
+  },
+}));
 
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 

@@ -4,7 +4,11 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Send a recording
 
-Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
+Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips dictation and transcript cleanup. Once sent, it stays in the thread for playback.
+
+Turn on **Transcribe sent recordings** under **Raw audio** to add a transcript below new recordings you send from this device. This is off by default. Sending doesn’t wait for transcription. The thread’s computer needs a downloaded local speech model. It never uses cloud dictation for these transcripts. Without a local model, recordings are sent without a transcript.
+
+You can read the transcript on other devices connected to the same thread. The agent receives your audio and any text you typed, never the transcript. If transcription fails, select **Retry** under the recording. Turning the setting off leaves existing transcripts in place.
 
 On mobile, turn on **Raw audio**, then **Settings → Voice → Hold to send**. In a thread, hold the microphone to record and release to send. To discard, slide until you see **Release to cancel**, then lift your finger. A quick tap, or releasing before recording has started, keeps recording until you press **Stop** or **Send**. If the model doesn’t support audio, releasing after a hold puts the transcript in your draft for review.
 

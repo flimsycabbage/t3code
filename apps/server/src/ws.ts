@@ -159,6 +159,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
+import * as VoiceCaptions from "./assets/VoiceCaptions.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
@@ -3392,6 +3393,7 @@ const layerWsRpc = (
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const repositoryIdentityResolver =
           yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+        const voiceCaptions = yield* VoiceCaptions.VoiceCaptions;
         const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
         const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
         const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
@@ -4644,6 +4646,10 @@ const layerWsRpc = (
               { discard: true },
             ).pipe(Effect.andThen(taskFolders.layoutCommands(input.projectId))),
           [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
+          [WS_METHODS.attachmentsTranscribeVoice]: (input) =>
+            voiceCaptions.transcribeMessage(input),
+          [WS_METHODS.attachmentsSubscribeVoiceCaption]: (input) =>
+            voiceCaptions.subscribe(input.attachmentId),
           [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
           [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
           [WS_METHODS.agentSessionsImport]: (input) =>

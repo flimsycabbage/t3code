@@ -126,6 +126,14 @@ vi.mock("./git", async () => ({
     preparePullRequestThread: state.command(await import("effect/Effect"), state.checkout),
   },
 }));
+vi.mock("./attachments", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    attachmentEnvironment: {
+      transcribeVoiceAttachment: { label: "transcribe", run: () => Effect.void },
+    },
+  };
+});
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../lib/modelOptions", () => ({ isModelSelectionUnavailable: state.modelUnavailable }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));

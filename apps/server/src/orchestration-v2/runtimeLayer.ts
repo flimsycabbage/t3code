@@ -36,6 +36,10 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as VoiceCaptions from "../assets/VoiceCaptions.ts";
+import * as SpeechService from "../speech/SpeechService.ts";
+import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
+import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -448,6 +452,13 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  Layer.provideMerge(VoiceCaptions.layer),
+  Layer.provideMerge(
+    SpeechService.layer.pipe(
+      Layer.provide(SpeechModelStore.layer),
+      Layer.provide(SpeechCleanupTagger.layer),
+    ),
+  ),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),

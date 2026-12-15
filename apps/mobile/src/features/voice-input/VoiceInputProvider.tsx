@@ -81,6 +81,15 @@ export const rawAudioChoiceAtom = Atom.make((get) => {
     : false;
 });
 
+export const voiceCaptionsEnabledAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return (
+    get(rawAudioChoiceAtom) === true &&
+    AsyncResult.isSuccess(preferences) &&
+    preferences.value.voiceCaptionsEnabled === true
+  );
+});
+
 export const holdToSendEnabledAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
   return (

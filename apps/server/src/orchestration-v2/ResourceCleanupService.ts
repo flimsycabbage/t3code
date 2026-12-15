@@ -11,6 +11,7 @@ import {
   removeAttachmentFiles,
   resolveAttachmentPathById,
 } from "../attachmentStore.ts";
+import * as VoiceCaptions from "../assets/VoiceCaptions.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -52,6 +53,7 @@ export const layer = Layer.effect(
     const terminals = yield* TerminalManager.TerminalManager;
     const previews = yield* PreviewManager.PreviewManager;
     const devices = yield* DeviceService.DeviceService;
+    const captions = yield* VoiceCaptions.VoiceCaptions;
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -126,6 +128,7 @@ export const layer = Layer.effect(
             return path === null
               ? Effect.void
               : removeAttachmentFiles(fileSystem, path).pipe(
+                  Effect.andThen(captions.reclaim(attachmentId)),
                   Effect.mapError(
                     (cause) =>
                       new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),

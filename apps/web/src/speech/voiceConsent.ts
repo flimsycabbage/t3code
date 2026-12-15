@@ -14,6 +14,19 @@ import {
 const AUDIO_KEY = "t3code:voice-audio-grant:v1";
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
 const RAW_AUDIO_KEY = "t3code:voice-raw-audio:v1";
+const VOICE_CAPTIONS_KEY = "t3code:voice-captions:v1";
+
+export function useVoiceCaptions() {
+  return useLocalStorage(VOICE_CAPTIONS_KEY, false, Schema.Boolean);
+}
+
+export function shouldTranscribeRecordings() {
+  return (
+    readRawAudioChoice() === true &&
+    readLocalStorageValue(VOICE_CAPTIONS_KEY, false, Schema.Boolean)
+  );
+}
+
 const RawAudioChoice = Schema.NullOr(Schema.Boolean);
 
 /** Unset and false both dictate. Only unset still needs the first-use hint. */

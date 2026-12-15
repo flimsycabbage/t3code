@@ -1,3 +1,5 @@
+import { attachmentEnvironment, requestVoiceCaption } from "../../state/attachments";
+import { useEnvironmentScope } from "../../state/session";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -6,6 +8,8 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
@@ -1164,25 +1168,39 @@ function UserTimelineRow({
             {userAudio.length > 0 ? (
               <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
                 {userAudio.map((file) => (
-                  <InlineAudioPreview
+                  <div
                     key={file.id}
-                    name={file.name}
-                    voiceDuration={voiceMessageDuration(file)}
-                    variant={audioOnly ? "bubble" : "chip"}
-                    environmentId={ctx.activeThreadEnvironmentId}
-                    resource={
-                      file.downloadable === false
-                        ? undefined
-                        : {
-                            _tag: "attachment",
-                            attachmentId: file.id,
-                            fileName: file.name,
-                            mimeType: file.mimeType,
-                            disposition: "inline",
-                          }
-                    }
-                    onOpen={file.downloadable === false ? undefined : () => ctx.onFileOpen(file)}
-                  />
+                    className={cn("flex min-w-0 flex-col gap-1", audioOnly && "items-end")}
+                  >
+                    <InlineAudioPreview
+                      name={file.name}
+                      voiceDuration={voiceMessageDuration(file)}
+                      variant={audioOnly ? "bubble" : "chip"}
+                      environmentId={ctx.activeThreadEnvironmentId}
+                      resource={
+                        file.downloadable === false
+                          ? undefined
+                          : {
+                              _tag: "attachment",
+                              attachmentId: file.id,
+                              fileName: file.name,
+                              mimeType: file.mimeType,
+                              disposition: "inline",
+                            }
+                      }
+                      onOpen={file.downloadable === false ? undefined : () => ctx.onFileOpen(file)}
+                    />
+                    {voiceMessageDuration(file) !== null &&
+                    file.downloadable !== false &&
+                    ctx.threadRef ? (
+                      <VoiceCaption
+                        environmentId={ctx.activeThreadEnvironmentId}
+                        threadId={ctx.threadRef.threadId}
+                        messageId={row.message.id}
+                        attachmentId={file.id}
+                      />
+                    ) : null}
+                  </div>
                 ))}
               </div>
             ) : null}
@@ -1394,55 +1412,119 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   markdownCwd: string | undefined;
   collapsible?: boolean;
 }) {
+  if (!props.text.trim() && !props.quotes.length) return null;
+  return (
+    <CollapsibleUserContent
+      collapsible={props.collapsible !== false}
+      hasQuotes={props.quotes.length > 0}
+    >
+      <UserMessageBody
+        text={props.text}
+        renderContextReference={props.renderContextReference}
+        skills={props.skills}
+        markdownCwd={props.markdownCwd}
+      />
+      {props.quotes.map(({ record, start }) => (
+        <div key={start} className="min-w-0">
+          {props.renderContextReference(record)}
+        </div>
+      ))}
+    </CollapsibleUserContent>
+  );
+});
+
+function VoiceCaption(props: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  messageId: MessageId;
+  attachmentId: string;
+}) {
+  const { environmentId, threadId, messageId, attachmentId } = props;
+  const supported =
+    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.voiceCaptions;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { data } = useEnvironmentQuery(
+    supported && canRead
+      ? attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } })
+      : null,
+  );
+  if (!data || data.status === "none") return null;
+  return (
+    <div className="max-w-full text-start text-sm text-muted-foreground">
+      {data.status === "running" ? (
+        <T>Transcribing…</T>
+      ) : data.status === "failed" ? (
+        <>
+          <T>Couldn’t transcribe</T>
+          {canRetry ? (
+            <>
+              {" "}
+              ·{" "}
+              <InlineButton
+                onClick={() =>
+                  requestVoiceCaption(environmentId, { threadId, messageId, attachmentId })
+                }
+              >
+                <T>Retry</T>
+              </InlineButton>
+            </>
+          ) : null}
+        </>
+      ) : (
+        <CollapsibleUserContent collapsible caption>
+          <div
+            dir={markdownProseDirection(data.text)}
+            className="whitespace-pre-wrap wrap-anywhere select-text"
+          >
+            {data.text}
+          </div>
+        </CollapsibleUserContent>
+      )}
+    </div>
+  );
+}
+
+function CollapsibleUserContent(props: {
+  collapsible: boolean;
+  hasQuotes?: boolean;
+  caption?: boolean;
+  children: ReactNode;
+}) {
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
-  const hasVisibleBody = props.text.trim().length > 0 || props.quotes.length > 0;
-  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
-    props.collapsible !== false && hasVisibleBody,
-  );
+  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(props.collapsible);
   const isCollapsed = canCollapse && !expanded;
   const showCollapseControl = canCollapse;
 
   return (
     <div>
-      {hasVisibleBody ? (
+      <div
+        ref={props.caption ? undefined : revealRef}
+        className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
+        data-user-message-body={props.caption ? undefined : "true"}
+        data-thread-find-text={props.caption ? undefined : "true"}
+        data-thread-find-fold={props.caption || !isCollapsed ? undefined : ""}
+        data-user-message-collapsed={isCollapsed ? "true" : "false"}
+        data-user-message-collapsible={canCollapse ? "true" : "false"}
+        data-user-message-fade={isCollapsed ? "true" : "false"}
+        style={
+          isCollapsed
+            ? {
+                WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+                maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+              }
+            : undefined
+        }
+      >
         <div
-          ref={revealRef}
-          className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
-          data-user-message-body="true"
-          data-thread-find-text="true"
-          data-thread-find-fold={isCollapsed ? "" : undefined}
-          data-user-message-collapsed={isCollapsed ? "true" : "false"}
-          data-user-message-collapsible={canCollapse ? "true" : "false"}
-          data-user-message-fade={isCollapsed ? "true" : "false"}
-          style={
-            isCollapsed
-              ? {
-                  WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                  maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                }
-              : undefined
-          }
+          ref={contentRef}
+          className={props.hasQuotes ? "flex min-w-0 flex-col gap-2.5" : undefined}
         >
-          <div
-            ref={contentRef}
-            className={props.quotes.length ? "flex min-w-0 flex-col gap-2.5" : undefined}
-          >
-            <UserMessageBody
-              text={props.text}
-              renderContextReference={props.renderContextReference}
-              skills={props.skills}
-              markdownCwd={props.markdownCwd}
-            />
-            {props.quotes.map(({ record, start }) => (
-              <div key={start} className="min-w-0">
-                {props.renderContextReference(record)}
-              </div>
-            ))}
-          </div>
+          {props.children}
         </div>
-      ) : null}
+      </div>
       {showCollapseControl ? (
         <div className="mt-1.5 flex items-center justify-end gap-2" data-user-message-footer="true">
           {showCollapseControl ? (
@@ -1455,14 +1537,20 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               onClick={() => setExpanded((value) => !value)}
               className="-ml-1"
             >
-              {expanded ? <T>Show less</T> : <T>Show full message</T>}
+              {expanded ? (
+                <T>Show less</T>
+              ) : props.caption ? (
+                <T>Show more</T>
+              ) : (
+                <T>Show full message</T>
+              )}
             </Button>
           ) : null}
         </div>
       ) : null}
     </div>
   );
-});
+}
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 

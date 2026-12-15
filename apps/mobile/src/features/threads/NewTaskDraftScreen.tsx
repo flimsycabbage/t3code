@@ -1,3 +1,5 @@
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { voiceCaptionsEnabledAtom } from "../voice-input/VoiceInputProvider";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -707,7 +709,15 @@ export function NewTaskDraftScreen(props: {
     }
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
-    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
+    const queued = await settlePromise(() =>
+      enqueueThreadOutboxMessage({
+        ...message,
+        ...(message.attachments.some((file) => voiceMessageDuration(file) !== null) &&
+        appAtomRegistry.get(voiceCaptionsEnabledAtom)
+          ? { transcribeVoiceAttachments: true }
+          : {}),
+      }),
+    );
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
       const error = squashAtomCommandFailure(queued);

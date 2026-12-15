@@ -6,6 +6,7 @@ import {
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
   type EnvironmentId,
+  type VoiceCaptionState,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
   awaitAtomResult,
   runAtomCommand,
   type AtomCommand,
@@ -27,6 +29,17 @@ export function createAttachmentEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   return {
+    voiceCaption: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:attachments:voice-caption",
+      tag: WS_METHODS.attachmentsSubscribeVoiceCaption,
+      idleTtlMs: 0,
+      completeWhen: (state: VoiceCaptionState) => state.status === "ready",
+      completedTtlMs: 5 * 60_000,
+    }),
+    transcribeVoiceAttachment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:attachments:transcribe-voice",
+      tag: WS_METHODS.attachmentsTranscribeVoice,
+    }),
     createUploadUrl: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:attachments:create-upload-url",
       tag: WS_METHODS.attachmentsCreateUploadUrl,

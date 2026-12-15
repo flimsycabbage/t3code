@@ -93,6 +93,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsVoice: [
     msg("Raw audio"),
+    msg("Transcribe sent recordings"),
     msg("Hold to send"),
     msg({ context: "settings search keyword" })`microphone`,
     msg({ context: "settings search keyword" })`dictation`,

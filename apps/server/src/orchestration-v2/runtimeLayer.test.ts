@@ -68,6 +68,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { createAttachmentId } from "../attachmentStore.ts";
+import * as VoiceCaptions from "../assets/VoiceCaptions.ts";
+import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
+import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
+import * as SpeechService from "../speech/SpeechService.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
@@ -524,6 +528,17 @@ const layerProjectDeletionTest = Layer.mergeAll(
       Layer.provide(layerScheduledTasksForCleanup),
       Layer.provide(PreviewManager.layer),
       Layer.provide(layerTerminalManagerTest),
+      Layer.provide(
+        VoiceCaptions.layer.pipe(
+          Layer.provide(ProjectionStore.layer),
+          Layer.provide(
+            SpeechService.layer.pipe(
+              Layer.provide(SpeechModelStore.layer),
+              Layer.provide(SpeechCleanupTagger.layer),
+            ),
+          ),
+        ),
+      ),
     ),
   ),
   Layer.provideMerge(

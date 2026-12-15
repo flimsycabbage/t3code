@@ -1,3 +1,4 @@
+import { transcribeSentRecordings } from "../../state/attachments";
 import { useMessages, msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -178,13 +179,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             ]),
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
-            start: (targetThreadId) => {
-              return startThreadTurn({
+            start: async (targetThreadId) => {
+              const messageId = newMessageId();
+              const result = await startThreadTurn({
                 environmentId,
                 input: {
                   threadId: targetThreadId,
                   message: {
-                    messageId: newMessageId(),
+                    messageId,
                     role: "user",
                     attachments,
                     ...withMessageContext({
@@ -220,6 +222,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   createdAt: createdAt,
                 },
               });
+              if (result._tag === "Success") {
+                transcribeSentRecordings(
+                  environmentId,
+                  { threadId: targetThreadId, messageId },
+                  attachments,
+                );
+              }
+              return result;
             },
             openThread: (threadId) =>
               void navigate({

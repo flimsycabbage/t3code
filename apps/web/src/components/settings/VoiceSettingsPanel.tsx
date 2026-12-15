@@ -82,6 +82,7 @@ import {
   chooseTranscriptCleanup,
   useCleanupGrant,
   useRawAudioChoice,
+  useVoiceCaptions,
 } from "../../speech/voiceConsent";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
@@ -90,7 +91,11 @@ import {
   resolveAppModelSelectionState,
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import {
+  useEnvironmentProviders,
+  usePrimaryEnvironmentId,
+  useEnvironments,
+} from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import {
@@ -1399,6 +1404,8 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const [voiceCaptions, setVoiceCaptions] = useVoiceCaptions();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1456,6 +1463,21 @@ export function VoiceSettingsPanel() {
   }, [refreshMicrophones]);
   const modelStatus = catalog.status;
   const target = settingsScope?.target;
+  const captionHostId = target?.environmentId ?? primaryEnvironmentId ?? prepared?.environmentId;
+  const captionHost = environments.find(
+    (environment) => environment.environmentId === captionHostId,
+  );
+  const captionConnection = Option.getOrNull(usePreparedConnection(captionHostId ?? null));
+  const captionModels = useVoiceModels(
+    rawAudio &&
+      captionHost?.serverConfig?.environment.capabilities.voiceCaptions &&
+      captionHostId !== prepared?.environmentId
+      ? captionConnection
+      : null,
+  );
+  const captionStatus =
+    captionHostId === prepared?.environmentId ? modelStatus : captionModels.status;
+
   const members = settingsScope?.scope.members;
   const project =
     members?.find(
@@ -1816,6 +1838,31 @@ export function VoiceSettingsPanel() {
               aria-label={gt`Raw audio`}
               checked={rawAudio === true}
               onCheckedChange={setRawAudio}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-captions")}
+          devicePreference
+          description={
+            <>
+              {gt`Adds a transcript under recordings you send from this device. The thread’s computer transcribes them. The agent only gets the audio.`}
+              {rawAudio &&
+              captionHost?.serverConfig?.environment.capabilities.voiceCaptions === true &&
+              captionStatus?.supported === true &&
+              captionStatus.state === "missing-model" ? (
+                <span className="mt-1 block">
+                  {gt`Download a local speech model on the thread’s computer to transcribe recordings.`}
+                </span>
+              ) : null}
+            </>
+          }
+          control={
+            <Switch
+              aria-label={gt`Transcribe sent recordings`}
+              checked={voiceCaptions}
+              disabled={rawAudio !== true}
+              onCheckedChange={setVoiceCaptions}
             />
           }
         />

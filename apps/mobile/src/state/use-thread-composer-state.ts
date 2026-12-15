@@ -1,3 +1,5 @@
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { voiceCaptionsEnabledAtom } from "../features/voice-input/VoiceInputProvider";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -954,6 +956,10 @@ export function useThreadComposerState(input: {
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({
+      ...(attachments.some((file) => voiceMessageDuration(file) !== null) &&
+      appAtomRegistry.get(voiceCaptionsEnabledAtom)
+        ? { transcribeVoiceAttachments: true }
+        : {}),
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
       messageId,

@@ -1,3 +1,5 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { attachmentEnvironment } from "../../state/attachments";
 import { useAtomValue } from "@effect/atom-react";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
@@ -83,6 +85,8 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
@@ -341,6 +345,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
   readEnvironmentScope,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -358,6 +363,7 @@ import {
   useEnvironmentPreviewTunnelOff,
   useLiveThreadLinkLabels,
   useQuietThreadShell,
+  useServerConfigs,
   useThreadChipIcons,
 } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
@@ -832,6 +838,81 @@ function isMediaAttachment(attachment: ChatAttachment): boolean {
   return (
     isImageAttachment(attachment) ||
     (isFileAttachment(attachment) && videoMimeType(attachment) !== null)
+  );
+}
+
+function VoiceCaption(props: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  messageId: MessageId;
+  attachmentId: string;
+  voiceOnly: boolean;
+  fadeColor: import("react-native").ColorValue;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const { environmentId, threadId, messageId, attachmentId } = props;
+  const supported = useServerConfigs().get(environmentId)?.environment.capabilities.voiceCaptions;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { data } = useEnvironmentQuery(
+    supported && canRead
+      ? attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } })
+      : null,
+  );
+  if (!data || data.status === "none") return null;
+  const style = cn(
+    "text-start text-sm",
+    props.voiceOnly ? "text-foreground-muted" : "text-user-bubble-foreground-muted",
+  );
+  return (
+    <View className={cn("mt-1 max-w-full", props.voiceOnly && "self-end")}>
+      {data.status === "running" ? (
+        <Text className={style}>
+          <T>Transcribing…</T>
+        </Text>
+      ) : data.status === "failed" ? (
+        <View className="flex-row items-center gap-2">
+          <Text className={style}>
+            <T>Couldn’t transcribe</T>
+          </Text>
+          {canRetry ? (
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-11 justify-center active:opacity-70"
+              onPress={() => {
+                void runAtomCommand(
+                  appAtomRegistry,
+                  attachmentEnvironment.transcribeVoiceAttachment,
+                  {
+                    environmentId,
+                    input: { threadId, messageId, attachmentId },
+                  },
+                  { reportFailure: false, reportDefect: false },
+                );
+              }}
+            >
+              <Text className={cn(style, "font-t3-medium underline")}>
+                <T>Retry</T>
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : (
+        <CollapsibleUserMessageBody
+          collapsible
+          caption
+          mutedOnScreen={props.voiceOnly}
+          expanded={props.expanded}
+          onToggle={props.onToggle}
+          bubbleColor={props.fadeColor}
+        >
+          <Text selectable className={style}>
+            {data.text}
+          </Text>
+        </CollapsibleUserMessageBody>
+      )}
+    </View>
   );
 }
 
@@ -2771,6 +2852,34 @@ function renderFeedEntry(
                       className={inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"}
                     >
                       {visibleAttachments.map((attachment) => {
+                        if (
+                          isFileAttachment(attachment) &&
+                          voiceMessageDuration(attachment) !== null
+                        ) {
+                          const captionKey = `caption:${attachment.id}`;
+                          return (
+                            <View key={attachment.id} className="max-w-full">
+                              <View className={voiceOnly ? "self-end" : undefined}>
+                                <MessageAttachmentFile
+                                  environmentId={props.environmentId}
+                                  attachment={attachment}
+                                  onPressPreview={props.onPressPreview}
+                                  onPlaybackStart={props.onPlaybackStart}
+                                />
+                              </View>
+                              <VoiceCaption
+                                environmentId={props.environmentId}
+                                threadId={props.threadId}
+                                messageId={message.id}
+                                attachmentId={attachment.id}
+                                voiceOnly={voiceOnly}
+                                fadeColor={voiceOnly ? props.screenColor : userBubbleColor}
+                                expanded={props.expandedWorkRows[captionKey] ?? false}
+                                onToggle={() => props.onToggleUserMessage(captionKey, entry.id)}
+                              />
+                            </View>
+                          );
+                        }
                         return isImageAttachment(attachment) ? (
                           <MessageAttachmentImage
                             key={attachment.id}

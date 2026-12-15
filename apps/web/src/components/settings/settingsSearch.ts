@@ -781,6 +781,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "voice-captions",
+    title: msg("Transcribe sent recordings"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg(
+        "Adds a transcript under recordings you send from this device. The thread’s computer transcribes them. The agent only gets the audio.",
+      ),
+    ],
+  },
+  {
     id: "speech-models",
     title: msg("Transcription models"),
     to: "/settings/voice",

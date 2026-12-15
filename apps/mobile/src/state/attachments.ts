@@ -38,6 +38,8 @@ function requireAttachmentWriteAccess<W extends { readonly environmentId: Enviro
 
 const commands = createAttachmentEnvironmentAtoms(connectionAtomRuntime);
 export const attachmentEnvironment = {
+  voiceCaption: commands.voiceCaption,
+  transcribeVoiceAttachment: requireAttachmentWriteAccess(commands.transcribeVoiceAttachment),
   createUploadUrl: requireAttachmentWriteAccess(commands.createUploadUrl),
   remove: requireAttachmentWriteAccess(commands.remove),
   checkHttpOrigin: commands.checkHttpOrigin,

@@ -1,3 +1,5 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { attachmentEnvironment } from "./attachments";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -331,6 +333,19 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   deliveryRevision: number,
   sequence?: number,
 ) {
+  const { environmentId, threadId, messageId } = queuedMessage;
+  if (
+    queuedMessage.transcribeVoiceAttachments &&
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .voiceCaptions
+  ) {
+    void runAtomCommand(
+      appAtomRegistry,
+      attachmentEnvironment.transcribeVoiceAttachment,
+      { environmentId, input: { threadId, messageId } },
+      { reportFailure: false, reportDefect: false },
+    );
+  }
   clearThreadComposerError(
     scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
     queuedMessage.messageId,

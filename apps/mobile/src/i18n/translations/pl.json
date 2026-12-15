@@ -8820,7 +8820,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -13252,6 +13258,7 @@
   ],
   "8555dc2bbbcff497": "Dyktowanie na tym urządzeniu wymaga Androida 12 lub nowszego i usług mowy Google obsługujących Twój język. Wprowadzanie głosowe klawiatury jest osobne.",
   "f643b88554b29310": "Dyktowanie na tym urządzeniu wymaga iOS 26 lub nowszego, obsługiwanego urządzenia i obsługiwanego języka. Dyktowanie klawiatury jest osobne.",
+  "d9b05db0cf39f748": "Dodaje transkrypcję pod nagraniami wysyłanymi z tego urządzenia. Komputer wątku je transkrybuje. Agent otrzymuje wyłącznie dźwięk.",
   "021b023373fce9de": "Przytrzymaj mikrofon, aby nagrać, a następnie puść, aby wysłać. Jeśli model nie obsługuje dźwięku, transkrypcja trafi do wersji roboczej.",
   "e24e7413a7f190ff": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć. Android może nadal używać innego mikrofonu, jeśli preferowanego nie da się skierować.",
   "a8d3f1c412a28aa6": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć.",
@@ -13318,6 +13325,7 @@
   "6bf89f76f3c14957": "karty",
   "7dfe676a6cb0b4da": "zmień kolejność",
   "de082c52595ec918": "ukryj karty",
+  "2bded50e714e9581": "Transkrybuj wysłane nagrania",
   "142ae67812a7725c": "Przytrzymaj, aby wysłać",
   "b4c6180d93ec8095": "transkrybuj na",
   "72040d29ddaad9b9": "to urządzenie",
@@ -13408,6 +13416,7 @@
     }
   ],
   "43c5fbd02c6f330a": "Pokaż mniej",
+  "58a56cb3f0905132": "Pokaż więcej",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
   "4be158f9c86c2b99": "Brak pasujących wzmianek.",
   "9202658afc17a39b": "Nie znaleziono umiejętności.",
@@ -13827,6 +13836,8 @@
   "e068ab7312d3a55a": "Oczekuje na przekazanie kontekstu",
   "0eacc25529bfcee6": "Wczytywanie pominiętej aktywności…",
   "b305d7ec9afe74c5": "Wczytaj pominiętą aktywność",
+  "3a3db578eb715382": "Transkrybowanie…",
+  "9bd0e91c7f40b683": "Nie udało się transkrybować",
   "ded43a280aed9f20": "Otwórz wątek",
   "5097fdc4275cdf52": "Automatyzacja",
   "7635dd64bbbe10ec": "Otwórz automatyzację",

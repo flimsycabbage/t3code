@@ -22,6 +22,7 @@ import {
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+import { transcribeSentRecordings } from "../../state/attachments";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -144,11 +145,12 @@ export function useSideChat(input: {
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
       const { titleSeed, ...content } = message;
+      const messageId = newMessageId();
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
           threadId: targetThreadId,
-          message: { messageId: newMessageId(), role: "user", ...content },
+          message: { messageId, role: "user", ...content },
           ...(modelSelection === undefined ? {} : { modelSelection }),
           titleSeed,
           runtimeMode,
@@ -164,6 +166,11 @@ export function useSideChat(input: {
         discard();
         return false;
       }
+      transcribeSentRecordings(
+        threadRef.environmentId,
+        { threadId: targetThreadId, messageId },
+        content.attachments ?? [],
+      );
     } else {
       const drafts = useComposerDraftStore.getState();
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
