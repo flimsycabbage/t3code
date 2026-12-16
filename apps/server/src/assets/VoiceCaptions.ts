@@ -78,14 +78,20 @@ const make = Effect.gen(function* () {
   const speech = yield* SpeechService.SpeechService;
   const jobs = yield* Queue.unbounded<string>();
   const transient = new Map<string, "running" | "failed">();
-  const listeners = new Map<string, Set<Queue.Enqueue<VoiceCaptionState>>>();
+  const listeners = new Map<string, Set<Queue.Enqueue<VoiceCaptionState, Cause.Done>>>();
   // Serialize snapshots with state changes and reclamation, never with inference.
   const locked = (yield* Semaphore.make(1)).withPermits(1);
 
   const publish = (id: string, state: VoiceCaptionState) => {
     if (state.status === "running" || state.status === "failed") transient.set(id, state.status);
     else transient.delete(id);
-    for (const queue of listeners.get(id) ?? []) Queue.offerUnsafe(queue, state);
+    const subscribers = listeners.get(id);
+    if (!subscribers) return;
+    for (const queue of subscribers) {
+      Queue.offerUnsafe(queue, state);
+      if (state.status === "ready") Queue.endUnsafe(queue);
+    }
+    if (state.status === "ready") listeners.delete(id);
   };
 
   const current = Effect.fn("VoiceCaptions.current")(function* (
@@ -105,7 +111,12 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const state = yield* current(id);
           Queue.offerUnsafe(queue, state);
-          const subscribers = listeners.get(id) ?? new Set<Queue.Enqueue<VoiceCaptionState>>();
+          if (state.status === "ready") {
+            Queue.endUnsafe(queue);
+            return;
+          }
+          const subscribers =
+            listeners.get(id) ?? new Set<Queue.Enqueue<VoiceCaptionState, Cause.Done>>();
           listeners.set(id, subscribers);
           subscribers.add(queue);
           yield* Effect.addFinalizer(() =>

@@ -497,6 +497,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               existingCount: queuedEditAttachments.length,
             })
         : null,
+    captionEnvironmentId:
+      props.serverConfig?.environment.capabilities.voiceCaptions === true
+        ? props.environmentId
+        : null,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     selection: composerMenu.selection,

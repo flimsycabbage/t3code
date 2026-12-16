@@ -1,6 +1,7 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type EnvironmentId,
   type TranscribeVoiceAttachmentInput,
 } from "@t3tools/contracts";
@@ -36,12 +37,24 @@ export function requestVoiceCaption(
 export function transcribeSentRecordings(
   environmentId: EnvironmentId,
   input: TranscribeVoiceAttachmentInput,
-  attachments: ReadonlyArray<Parameters<typeof voiceMessageDuration>[0]>,
+  attachments: ReadonlyArray<
+    Parameters<typeof voiceMessageDuration>[0] & { readonly id?: string | undefined }
+  >,
 ) {
+  const voiceRecordings = attachments.filter((file) => voiceMessageDuration(file) !== null);
+  if (voiceRecordings.length === 0 || !shouldTranscribeRecordings()) return;
+  requestVoiceCaption(environmentId, input);
   if (
-    attachments.some((file) => voiceMessageDuration(file) !== null) &&
-    shouldTranscribeRecordings()
-  ) {
-    requestVoiceCaption(environmentId, input);
+    !appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .voiceCaptions ||
+    !readEnvironmentScope(environmentId, AuthOrchestrationReadScope)
+  )
+    return;
+  for (const file of voiceRecordings) {
+    if (file.id) {
+      appAtomRegistry.get(
+        attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId: file.id } }),
+      );
+    }
   }
 }

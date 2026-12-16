@@ -145,8 +145,9 @@ it.effect("returns immediately and streams none -> running -> ready into SQLite"
 
       const lateSub = yield* harness.subscribeToQueue(id);
       assert.deepStrictEqual(lateSub.initial, { status: "ready", text: "Hello from the PC" });
-      yield* Fiber.interrupt(sub.fiber);
-      yield* Fiber.interrupt(lateSub.fiber);
+      // Ready captions are immutable, so both live and late streams end without client cancel.
+      yield* Fiber.join(sub.fiber);
+      yield* Fiber.join(lateSub.fiber);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -260,16 +261,18 @@ it.effect(
       `;
         assert.strictEqual(rows.length, 0);
 
-        // Reclaim on a saved caption also deletes the row and publishes none.
+        // Reclaim on a saved caption deletes the row so later subscribers see none.
+        yield* Fiber.join(sub2.fiber);
         yield* harness.captions.reclaim(id2);
-        assert.deepStrictEqual(yield* Queue.take(sub2.events), { status: "none" });
+        const afterReclaim = yield* harness.subscribeToQueue(id2);
+        assert.deepStrictEqual(afterReclaim.initial, { status: "none" });
         const rows2 = yield* harness.sql<{ text: string }>`
         SELECT text FROM attachment_voice_captions WHERE attachment_id = ${id2}
       `;
         assert.strictEqual(rows2.length, 0);
 
         yield* Fiber.interrupt(sub.fiber);
-        yield* Fiber.interrupt(sub2.fiber);
+        yield* Fiber.interrupt(afterReclaim.fiber);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
 );

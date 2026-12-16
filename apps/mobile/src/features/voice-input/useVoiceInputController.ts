@@ -1,5 +1,8 @@
 import { StackActions, useFocusEffect, useRoute } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useCallback, useEffect, useRef } from "react";
 import {
   voiceInputBlocksSubmission,
@@ -11,11 +14,21 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
-import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
+import {
+  useGlobalVoiceInput,
+  voiceCaptionsEnabledAtom,
+  voiceInputAvailableAtom,
+} from "./VoiceInputProvider";
+import {
+  prewarmVoiceCaptionsEnvironment,
+  prewarmVoiceDestination,
+  voiceConnectionAtom,
+  voicePrewarmConnectionAtom,
+} from "./voiceDestination";
 import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
+const EMPTY_PREWARM_CONNECTION_ATOM = Atom.make<PreparedConnection | null>(null);
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
@@ -25,6 +38,7 @@ export function useVoiceInputController(input: {
   readonly disabled?: boolean;
   readonly hidden?: boolean;
   readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
+  readonly captionEnvironmentId?: EnvironmentId | null;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
@@ -124,7 +138,20 @@ export function useVoiceInputController(input: {
     isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy);
   const micVisible =
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
+  const captionPrewarmEnabled = useAtomValue(voiceCaptionsEnabledAtom);
+  const captionEnvironmentId = input.captionEnvironmentId ?? null;
+  const captionMicVisible =
+    isAvailable &&
+    !isBusy &&
+    input.ownerKey !== null &&
+    !input.hidden &&
+    !!input.recordingHandler &&
+    captionPrewarmEnabled &&
+    captionEnvironmentId !== null;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
+  const captionPrewarmConnection = useAtomValue(
+    captionMicVisible ? voiceConnectionAtom(captionEnvironmentId) : EMPTY_PREWARM_CONNECTION_ATOM,
+  );
   useFocusEffect(
     useCallback(() => {
       if (micVisible && prewarmConnection) {
@@ -132,7 +159,18 @@ export function useVoiceInputController(input: {
           appAtomRegistry.get(voiceInputAvailableAtom),
         );
       }
-    }, [micVisible, prewarmConnection]),
+      if (captionMicVisible && captionPrewarmConnection) {
+        prewarmVoiceCaptionsEnvironment(captionEnvironmentId, captionPrewarmConnection, () =>
+          appAtomRegistry.get(voiceCaptionsEnabledAtom),
+        );
+      }
+    }, [
+      captionEnvironmentId,
+      captionMicVisible,
+      captionPrewarmConnection,
+      micVisible,
+      prewarmConnection,
+    ]),
   );
   return {
     isAvailable,

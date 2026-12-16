@@ -1,4 +1,5 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { attachmentEnvironment } from "./attachments";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -20,6 +21,7 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -345,6 +347,23 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
       { environmentId, input: { threadId, messageId } },
       { reportFailure: false, reportDefect: false },
     );
+    // Warm the caption subscription alongside the request so the row mounts with state ready.
+    if (readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) {
+      for (const attachment of queuedMessage.attachments) {
+        if (
+          attachment.type === "file" &&
+          attachment.uploadedAttachmentId &&
+          voiceMessageDuration(attachment) !== null
+        ) {
+          appAtomRegistry.get(
+            attachmentEnvironment.voiceCaption({
+              environmentId,
+              input: { attachmentId: attachment.uploadedAttachmentId },
+            }),
+          );
+        }
+      }
+    }
   }
   clearThreadComposerError(
     scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),

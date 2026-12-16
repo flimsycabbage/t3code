@@ -166,6 +166,19 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart: 
   );
 }
 
+/** Loads the thread environment's local speech model for post-send raw-audio captions. */
+export function prewarmVoiceCaptionsEnvironment(
+  environmentId: EnvironmentId,
+  prepared: PreparedConnection,
+  canStart: () => boolean,
+) {
+  prewarmEnvironmentSpeech(
+    prepared,
+    (effect) => runSpeech(effect),
+    () => canStart() && appAtomRegistry.get(voiceConnectionAtom(environmentId)) === prepared,
+  );
+}
+
 function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,

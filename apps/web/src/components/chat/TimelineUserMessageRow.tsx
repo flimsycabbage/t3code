@@ -16,6 +16,7 @@ import {
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
+  type ServerConfig,
   type ServerProviderSkill,
   ThreadId,
 } from "@t3tools/contracts";
@@ -1033,35 +1034,32 @@ function UserTimelineRow({
         {audioOnly ? (
           voiceAttachmentIds.length > 0 ? (
             <VoiceCaptionsCopyButton
-              key={`${ctx.activeThreadEnvironmentId}:${voiceAttachmentIds.join(",")}`}
               environmentId={ctx.activeThreadEnvironmentId}
               attachmentIds={voiceAttachmentIds}
             />
           ) : null
         ) : (
-          <>
-            {copyText && (
-              <MessageCopyButton
-                text={contextClipboardFragment ? copyText : plainText}
-                {...(contextClipboardFragment
-                  ? {
-                      extraFlavors: {
-                        [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
-                      },
-                    }
-                  : {})}
-                variant="ghost"
-              />
-            )}
-            {promptLink !== null && (
-              <MessageCopyButton
-                text={promptLink}
-                label={gt`Copy prompt link`}
-                icon={LinkIcon}
-                variant="ghost"
-              />
-            )}
-          </>
+          copyText && (
+            <MessageCopyButton
+              text={contextClipboardFragment ? copyText : plainText}
+              {...(contextClipboardFragment
+                ? {
+                    extraFlavors: {
+                      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
+                    },
+                  }
+                : {})}
+              variant="ghost"
+            />
+          )
+        )}
+        {promptLink !== null && (
+          <MessageCopyButton
+            text={promptLink}
+            label={gt`Copy prompt link`}
+            icon={LinkIcon}
+            variant="ghost"
+          />
         )}
       </div>
     </div>
@@ -1501,29 +1499,25 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
 });
 
 const EMPTY_VOICE_CAPTION_TEXT_ATOM = Atom.make("");
+const EMPTY_VOICE_CAPTION_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false));
+const selectVoiceCaptionsSupported = (config: ServerConfig | null) =>
+  config?.environment.capabilities.voiceCaptions === true;
 
 function VoiceCaptionsCopyButton(props: {
   environmentId: EnvironmentId;
   attachmentIds: ReadonlyArray<string>;
 }) {
   const { environmentId, attachmentIds } = props;
-  const supported =
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.voiceCaptions;
-  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const [textAtom] = useState(() =>
-    Atom.make((get) => {
-      const parts: string[] = [];
-      for (const attachmentId of attachmentIds) {
-        const result = get(
-          attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } }),
-        );
-        const data = AsyncResult.getOrElse(result, () => null);
-        if (data?.status === "ready" && data.text.trim().length > 0) parts.push(data.text.trim());
-      }
-      return parts.join("\n\n");
-    }),
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    selectVoiceCaptionsSupported,
   );
-  const text = useAtomValue(supported && canRead ? textAtom : EMPTY_VOICE_CAPTION_TEXT_ATOM);
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const text = useAtomValue(
+    supported && canRead
+      ? attachmentEnvironment.voiceCaptionsText({ environmentId, attachmentIds })
+      : EMPTY_VOICE_CAPTION_TEXT_ATOM,
+  );
   if (!text) return null;
   return <MessageCopyButton text={text} variant="ghost" />;
 }
@@ -1537,15 +1531,18 @@ function VoiceCaption(props: {
   groupedWithNext: boolean;
 }) {
   const { environmentId, threadId, messageId, attachmentId } = props;
-  const supported =
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.voiceCaptions;
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    selectVoiceCaptionsSupported,
+  );
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { data } = useEnvironmentQuery(
+  const result = useAtomValue(
     supported && canRead
       ? attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } })
-      : null,
+      : EMPTY_VOICE_CAPTION_RESULT_ATOM,
   );
+  const data = AsyncResult.getOrElse(result, () => null);
   if (!data || data.status === "none") return null;
   if (data.status === "running") {
     return (
