@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { attachmentEnvironment, requestVoiceCaption } from "../../state/attachments";
 import { useEnvironmentScope } from "../../state/session";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
@@ -721,12 +723,7 @@ function UserTimelineRow({
         ? ""
         : reference.label,
     ).trim() === "";
-  const audioOnly =
-    !folded &&
-    userMessage.attribution !== "guest" &&
-    userAudio.length > 0 &&
-    regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
-      0 &&
+  const hasNonAudioText =
     replaceComposerContextReferences(resolvedContext.text, (reference) =>
       attachmentReferences.some(
         (attached) =>
@@ -735,14 +732,18 @@ function UserTimelineRow({
       )
         ? ""
         : reference.label,
-    ).trim() === "";
+    ).trim() !== "";
+  const hasMainTextContent =
+    hasNonAudioText || body.quotes.length > 0 || unknownAttachments.length > 0;
+  const standaloneAudio = !folded && userMessage.attribution !== "guest" && userAudio.length > 0;
+  const audioOnly = standaloneAudio && !hasMainTextContent;
+  const audioAboveText = standaloneAudio && hasMainTextContent;
   // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
   const filesAboveText =
-    !folded &&
-    userMessage.attribution !== "guest" &&
-    !fileCardsOnly &&
-    !audioOnly &&
-    otherUserFiles.length > 0;
+    !folded && userMessage.attribution !== "guest" && !fileCardsOnly && otherUserFiles.length > 0;
+  const voiceAttachmentIds = userAudio.flatMap((file) =>
+    voiceMessageDuration(file) !== null && file.downloadable !== false ? [file.id] : [],
+  );
   const fileCopyMarkdown = (file: ChatFileAttachment) =>
     attachmentReferences.find((reference) => reference.attachmentId === file.id)?.source;
   const plainText = replaceComposerContextReferences(
@@ -1029,26 +1030,38 @@ function UserTimelineRow({
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
-        {copyText && (
-          <MessageCopyButton
-            text={contextClipboardFragment ? copyText : plainText}
-            {...(contextClipboardFragment
-              ? {
-                  extraFlavors: {
-                    [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
-                  },
-                }
-              : {})}
-            variant="ghost"
-          />
-        )}
-        {promptLink !== null && (
-          <MessageCopyButton
-            text={promptLink}
-            label={gt`Copy prompt link`}
-            icon={LinkIcon}
-            variant="ghost"
-          />
+        {audioOnly ? (
+          voiceAttachmentIds.length > 0 ? (
+            <VoiceCaptionsCopyButton
+              key={`${ctx.activeThreadEnvironmentId}:${voiceAttachmentIds.join(",")}`}
+              environmentId={ctx.activeThreadEnvironmentId}
+              attachmentIds={voiceAttachmentIds}
+            />
+          ) : null
+        ) : (
+          <>
+            {copyText && (
+              <MessageCopyButton
+                text={contextClipboardFragment ? copyText : plainText}
+                {...(contextClipboardFragment
+                  ? {
+                      extraFlavors: {
+                        [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
+                      },
+                    }
+                  : {})}
+                variant="ghost"
+              />
+            )}
+            {promptLink !== null && (
+              <MessageCopyButton
+                text={promptLink}
+                label={gt`Copy prompt link`}
+                icon={LinkIcon}
+                variant="ghost"
+              />
+            )}
+          </>
         )}
       </div>
     </div>
@@ -1119,10 +1132,54 @@ function UserTimelineRow({
           />
         </div>
       ) : null}
+      {audioAboveText ? (
+        <div className="flex max-w-[80%] flex-col items-end gap-2">
+          {mediaAboveText || filesAboveText ? null : (
+            <MessageAuthorHeading>
+              {gt({ context: "author of the user's own message" })`You`}
+            </MessageAuthorHeading>
+          )}
+          {userAudio.map((file) => (
+            <div key={file.id} className="flex max-w-full min-w-0 flex-col items-end gap-1">
+              <InlineAudioPreview
+                name={file.name}
+                voiceDuration={voiceMessageDuration(file)}
+                variant="bubble"
+                environmentId={ctx.activeThreadEnvironmentId}
+                resource={
+                  file.downloadable === false
+                    ? undefined
+                    : {
+                        _tag: "attachment",
+                        attachmentId: file.id,
+                        fileName: file.name,
+                        mimeType: file.mimeType,
+                        disposition: "inline",
+                      }
+                }
+                onOpen={file.downloadable === false ? undefined : () => ctx.onFileOpen(file)}
+              />
+              {voiceMessageDuration(file) !== null &&
+              file.downloadable !== false &&
+              ctx.threadRef ? (
+                <VoiceCaption
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  threadId={ctx.threadRef.threadId}
+                  messageId={row.message.id}
+                  attachmentId={file.id}
+                  standalone
+                  groupedWithNext
+                />
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div
         className={cn(
           "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
-          (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
+          (mediaAboveText || filesAboveText || audioAboveText || row.groupedWithPrevious) &&
+            "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
@@ -1134,7 +1191,7 @@ function UserTimelineRow({
         data-user-message-bubble=""
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
-        {mediaAboveText || filesAboveText ? null : (
+        {mediaAboveText || filesAboveText || audioAboveText ? null : (
           <MessageAuthorHeading>
             {folded
               ? senderLabel
@@ -1165,17 +1222,25 @@ function UserTimelineRow({
             )}
           >
             {!mediaAboveText && mediaBlock}
-            {userAudio.length > 0 ? (
-              <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
+            {!audioAboveText && userAudio.length > 0 ? (
+              <div
+                className={cn(
+                  "flex max-w-full flex-col",
+                  standaloneAudio ? "items-end gap-2" : "mb-2 gap-1",
+                )}
+              >
                 {userAudio.map((file) => (
                   <div
                     key={file.id}
-                    className={cn("flex min-w-0 flex-col gap-1", audioOnly && "items-end")}
+                    className={cn(
+                      "flex max-w-full min-w-0 flex-col gap-1",
+                      standaloneAudio && "items-end",
+                    )}
                   >
                     <InlineAudioPreview
                       name={file.name}
                       voiceDuration={voiceMessageDuration(file)}
-                      variant={audioOnly ? "bubble" : "chip"}
+                      variant={standaloneAudio ? "bubble" : "chip"}
                       environmentId={ctx.activeThreadEnvironmentId}
                       resource={
                         file.downloadable === false
@@ -1198,6 +1263,8 @@ function UserTimelineRow({
                         threadId={ctx.threadRef.threadId}
                         messageId={row.message.id}
                         attachmentId={file.id}
+                        standalone={standaloneAudio}
+                        groupedWithNext={row.groupedWithNext === true}
                       />
                     ) : null}
                   </div>
@@ -1433,11 +1500,41 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   );
 });
 
+const EMPTY_VOICE_CAPTION_TEXT_ATOM = Atom.make("");
+
+function VoiceCaptionsCopyButton(props: {
+  environmentId: EnvironmentId;
+  attachmentIds: ReadonlyArray<string>;
+}) {
+  const { environmentId, attachmentIds } = props;
+  const supported =
+    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.voiceCaptions;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const [textAtom] = useState(() =>
+    Atom.make((get) => {
+      const parts: string[] = [];
+      for (const attachmentId of attachmentIds) {
+        const result = get(
+          attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } }),
+        );
+        const data = AsyncResult.getOrElse(result, () => null);
+        if (data?.status === "ready" && data.text.trim().length > 0) parts.push(data.text.trim());
+      }
+      return parts.join("\n\n");
+    }),
+  );
+  const text = useAtomValue(supported && canRead ? textAtom : EMPTY_VOICE_CAPTION_TEXT_ATOM);
+  if (!text) return null;
+  return <MessageCopyButton text={text} variant="ghost" />;
+}
+
 function VoiceCaption(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   messageId: MessageId;
   attachmentId: string;
+  standalone: boolean;
+  groupedWithNext: boolean;
 }) {
   const { environmentId, threadId, messageId, attachmentId } = props;
   const supported =
@@ -1450,37 +1547,64 @@ function VoiceCaption(props: {
       : null,
   );
   if (!data || data.status === "none") return null;
-  return (
-    <div className="max-w-full text-start text-sm text-muted-foreground">
-      {data.status === "running" ? (
+  if (data.status === "running") {
+    return (
+      <div
+        className={cn(
+          "max-w-full text-xs text-muted-foreground",
+          props.standalone ? "pe-1 text-end" : "text-start",
+        )}
+      >
         <T>Transcribing…</T>
-      ) : data.status === "failed" ? (
-        <>
-          <T>Couldn’t transcribe</T>
-          {canRetry ? (
-            <>
-              {" "}
-              ·{" "}
-              <InlineButton
-                onClick={() =>
-                  requestVoiceCaption(environmentId, { threadId, messageId, attachmentId })
-                }
-              >
-                <T>Retry</T>
-              </InlineButton>
-            </>
-          ) : null}
-        </>
-      ) : (
-        <CollapsibleUserContent collapsible caption>
-          <div
-            dir={markdownProseDirection(data.text)}
-            className="whitespace-pre-wrap wrap-anywhere select-text"
-          >
-            {data.text}
-          </div>
-        </CollapsibleUserContent>
+      </div>
+    );
+  }
+  if (data.status === "failed") {
+    return (
+      <div
+        className={cn(
+          "max-w-full text-xs text-muted-foreground",
+          props.standalone ? "pe-1 text-end" : "text-start",
+        )}
+      >
+        <T>Couldn’t transcribe</T>
+        {canRetry ? (
+          <>
+            {" "}
+            ·{" "}
+            <InlineButton
+              onClick={() =>
+                requestVoiceCaption(environmentId, { threadId, messageId, attachmentId })
+              }
+            >
+              <T>Retry</T>
+            </InlineButton>
+          </>
+        ) : null}
+      </div>
+    );
+  }
+  const body = (
+    <CollapsibleUserContent collapsible caption>
+      <div
+        dir={markdownProseDirection(data.text)}
+        className="text-sm leading-relaxed text-message-foreground whitespace-pre-wrap [overflow-wrap:anywhere] [word-break:break-word] select-text"
+      >
+        {data.text}
+      </div>
+    </CollapsibleUserContent>
+  );
+  if (!props.standalone) {
+    return <div className="max-w-full text-start">{body}</div>;
+  }
+  return (
+    <div
+      className={cn(
+        "min-w-0 max-w-full rounded-2xl rounded-tr-md bg-message p-3 text-start text-message-foreground",
+        props.groupedWithNext && "rounded-br-md",
       )}
+    >
+      {body}
     </div>
   );
 }
@@ -1537,13 +1661,7 @@ function CollapsibleUserContent(props: {
               onClick={() => setExpanded((value) => !value)}
               className="-ml-1"
             >
-              {expanded ? (
-                <T>Show less</T>
-              ) : props.caption ? (
-                <T>Show more</T>
-              ) : (
-                <T>Show full message</T>
-              )}
+              {expanded ? <T>Show less</T> : <T>Show full message</T>}
             </Button>
           ) : null}
         </div>
