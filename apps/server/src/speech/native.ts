@@ -148,9 +148,16 @@ const feed = async (pcm, final = false) => {
   }
   return await decode(final);
 };
+const readAhead = async (filePath) => {
+  const { createReadStream } = await import("node:fs");
+  for await (const _ of createReadStream(filePath, { highWaterMark: 4 << 20 })) {}
+};
 process.on("message", async (message) => {
   try {
     if (message.kind === "load") {
+      // Windows GPU loads fall back to 4 KiB std::ifstream reads; sequential read-ahead warms the OS cache.
+      if (process.platform === "win32" && message.acceleration !== "cpu")
+        void readAhead(message.path).catch(() => {});
       speech = await loadSpeechModule(message.moduleUrl);
       const { TranscribeModel, getAvailableBackends } = speech;
       const device = message.acceleration.startsWith("gpu:")
@@ -352,12 +359,20 @@ export async function loadNativeSpeechModel(
   moduleUrl?: string,
   acceleration = "auto",
   vadPath?: string,
+  platform?: NodeJS.Platform,
 ) {
   try {
-    return await loadNativeSpeechModelOnce(path, signal, moduleUrl, acceleration, vadPath);
+    return await loadNativeSpeechModelOnce(
+      path,
+      signal,
+      moduleUrl,
+      acceleration,
+      vadPath,
+      platform,
+    );
   } catch (error) {
     if (acceleration !== "auto" || signal.aborted) throw error;
-    return await loadNativeSpeechModelOnce(path, signal, moduleUrl, "cpu", vadPath);
+    return await loadNativeSpeechModelOnce(path, signal, moduleUrl, "cpu", vadPath, platform);
   }
 }
 
@@ -367,6 +382,7 @@ async function loadNativeSpeechModelOnce(
   moduleUrl?: string,
   acceleration = "auto",
   vadPath?: string,
+  platform?: NodeJS.Platform,
 ) {
   signal.throwIfAborted();
   const child = NodeChildProcess.spawn(process.execPath, speechWorkerArgs("model"), {
@@ -377,6 +393,12 @@ async function loadNativeSpeechModelOnce(
       ELECTRON_RUN_AS_NODE: "1",
       // Backend registration can initialize drivers even when model placement is CPU.
       ...(acceleration === "cpu" ? { TRANSCRIBE_BACKENDS: "cpu" } : {}),
+      // NVIDIA Vulkan NV_coopmat2 shaders recompile slowly on every worker start; KHR coopmat stays active.
+      ...(platform === "win32" &&
+      acceleration !== "cpu" &&
+      process.env.GGML_VK_DISABLE_COOPMAT2 === undefined
+        ? { GGML_VK_DISABLE_COOPMAT2: "1" }
+        : {}),
     },
   });
   let stopped = false;

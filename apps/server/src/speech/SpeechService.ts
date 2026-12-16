@@ -453,6 +453,7 @@ const make = Effect.gen(function* () {
           undefined,
           acceleration,
           vadPath,
+          platform,
         );
       })
       .then(async (loaded) => {
