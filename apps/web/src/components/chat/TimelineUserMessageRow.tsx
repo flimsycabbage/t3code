@@ -724,7 +724,9 @@ function UserTimelineRow({
         ? ""
         : reference.label,
     ).trim() === "";
+  const standaloneAudio = !folded && userMessage.attribution !== "guest" && userAudio.length > 0;
   const hasNonAudioText =
+    standaloneAudio &&
     replaceComposerContextReferences(resolvedContext.text, (reference) =>
       attachmentReferences.some(
         (attached) =>
@@ -736,7 +738,6 @@ function UserTimelineRow({
     ).trim() !== "";
   const hasMainTextContent =
     hasNonAudioText || body.quotes.length > 0 || unknownAttachments.length > 0;
-  const standaloneAudio = !folded && userMessage.attribution !== "guest" && userAudio.length > 0;
   const audioOnly = standaloneAudio && !hasMainTextContent;
   const audioAboveText = standaloneAudio && hasMainTextContent;
   // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
@@ -1031,13 +1032,26 @@ function UserTimelineRow({
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
-        {audioOnly ? (
-          voiceAttachmentIds.length > 0 ? (
-            <VoiceCaptionsCopyButton
-              environmentId={ctx.activeThreadEnvironmentId}
-              attachmentIds={voiceAttachmentIds}
-            />
-          ) : null
+        {audioOnly && voiceAttachmentIds.length > 0 ? (
+          <VoiceCaptionsCopyButton
+            environmentId={ctx.activeThreadEnvironmentId}
+            attachmentIds={voiceAttachmentIds}
+            fallback={
+              copyText ? (
+                <MessageCopyButton
+                  text={contextClipboardFragment ? copyText : plainText}
+                  {...(contextClipboardFragment
+                    ? {
+                        extraFlavors: {
+                          [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
+                        },
+                      }
+                    : {})}
+                  variant="ghost"
+                />
+              ) : null
+            }
+          />
         ) : (
           copyText && (
             <MessageCopyButton
@@ -1498,27 +1512,29 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   );
 });
 
-const EMPTY_VOICE_CAPTION_TEXT_ATOM = Atom.make("");
 const EMPTY_VOICE_CAPTION_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false));
+const EMPTY_VOICE_ATTACHMENT_IDS: ReadonlyArray<string> = [];
 const selectVoiceCaptionsSupported = (config: ServerConfig | null) =>
   config?.environment.capabilities.voiceCaptions === true;
 
 function VoiceCaptionsCopyButton(props: {
   environmentId: EnvironmentId;
   attachmentIds: ReadonlyArray<string>;
+  fallback?: ReactNode;
 }) {
-  const { environmentId, attachmentIds } = props;
+  const { environmentId, attachmentIds, fallback } = props;
   const supported = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     selectVoiceCaptionsSupported,
   );
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const text = useAtomValue(
-    supported && canRead
-      ? attachmentEnvironment.voiceCaptionsText({ environmentId, attachmentIds })
-      : EMPTY_VOICE_CAPTION_TEXT_ATOM,
+    attachmentEnvironment.voiceCaptionsText({
+      environmentId,
+      attachmentIds: supported && canRead ? attachmentIds : EMPTY_VOICE_ATTACHMENT_IDS,
+    }),
   );
-  if (!text) return null;
+  if (!text) return fallback ?? null;
   return <MessageCopyButton text={text} variant="ghost" />;
 }
 

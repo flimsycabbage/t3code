@@ -6,7 +6,9 @@ import {
   SPEECH_MAX_OPTIONS_BYTES,
   type SpeechStreamEvent,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -33,6 +35,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
 ) {
   const scope = yield* Scope.Scope;
   const writer = yield* socket.writer;
+  const preempted = yield* Deferred.make<void>();
   const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
   let stream: SpeechService.SpeechStream | undefined;
   let ended = false;
@@ -55,6 +58,14 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
             .startStream(command.options, {
               audioEncoding: command.audioEncoding,
               partialText: command.partialText,
+              ...(command.background
+                ? {
+                    background: true,
+                    onPreempt: () => {
+                      Deferred.doneUnsafe(preempted, Exit.void);
+                    },
+                  }
+                : {}),
             })
             .pipe(Scope.provide(scope));
           yield* send({ type: "ready" });
@@ -114,7 +125,9 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       });
     }
   });
-  yield* Effect.raceFirst(read, idle).pipe(Effect.ignore);
+  yield* Effect.raceFirst(read, Effect.raceFirst(idle, Deferred.await(preempted))).pipe(
+    Effect.ignore,
+  );
 });
 
 export const speechStreamRouteLayer = Layer.unwrap(

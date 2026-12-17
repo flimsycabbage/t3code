@@ -25,6 +25,14 @@ let scored;
 let revision;
 let texts;
 let heardAudio;
+let emitPreview = true;
+const decodePcm16 = (bytes) => {
+  const aligned = bytes.byteOffset % 2 === 0 ? bytes : Uint8Array.from(bytes);
+  const samples = new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength / 2);
+  const pcm = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) pcm[i] = samples[i] / 32768;
+  return pcm;
+};
 const warnVad = () => console.warn("Silero silence filtering unavailable; preserving raw recording and using bounded ASR chunks.");
 const resetAsr = () => {
   if (stream) stream.reset();
@@ -57,6 +65,7 @@ const loadVad = async (vadPath) => {
 const begin = async (message, live) => {
   resetAsr();
   options = message.options;
+  emitPreview = message.partialText !== false;
   nativeStreaming = live && model.capabilities.supportsStreaming;
   texts = [];
   scored = revision = 0;
@@ -100,13 +109,13 @@ const decode = async (final) => {
     heardAudio = true;
     if (nativeStreaming) {
       const update = await stream.feed(pcm);
-      if (update.committedChanged || update.tentativeChanged) {
+      if (emitPreview && (update.committedChanged || update.tentativeChanged)) {
         const text = stream.text;
         preview = { committed: text.committed, tentative: text.tentative };
       }
     } else {
       await transcribe(pcm);
-      preview = { committed: texts.join(" ").trim(), tentative: "" };
+      if (emitPreview) preview = { committed: texts.join(" ").trim(), tentative: "" };
     }
   }
   return preview;
@@ -149,8 +158,14 @@ const feed = async (pcm, final = false) => {
   return await decode(final);
 };
 const readAhead = async (filePath) => {
-  const { createReadStream } = await import("node:fs");
-  for await (const _ of createReadStream(filePath, { highWaterMark: 4 << 20 })) {}
+  const { open } = await import("node:fs/promises");
+  const fh = await open(filePath, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(4 << 20);
+    while ((await fh.read(buffer, 0, buffer.length, null)).bytesRead > 0) {}
+  } finally {
+    await fh.close();
+  }
 };
 process.on("message", async (message) => {
   try {
@@ -204,7 +219,7 @@ process.on("message", async (message) => {
       let text;
       try {
         await begin(message, false);
-        await feed(message.pcm, true);
+        await feed(message.pcm16 ? decodePcm16(message.pcm16) : message.pcm, true);
         text = texts.join(" ").trim();
       } finally {
         // The offline session lives for this batch only; a loaded model can idle for minutes.
@@ -485,8 +500,14 @@ async function loadNativeSpeechModelOnce(
     supportsLongForm: loaded.supportsLongForm === true,
     supportsTranslation: loaded.supportsTranslation === true,
     supportsVocabulary: loaded.supportsVocabulary === true,
-    begin: async (options: NativeSpeechOptions, filterSilence: boolean, vadPath?: string) => {
-      await send({ kind: "begin", options, filterSilence, vadPath });
+    isAlive: () => !stopped,
+    begin: async (
+      options: NativeSpeechOptions,
+      filterSilence: boolean,
+      vadPath?: string,
+      partialText = true,
+    ) => {
+      await send({ kind: "begin", options, filterSilence, vadPath, partialText });
     },
     feed: async (pcm: Float32Array) => {
       const reply = await send({ kind: "feed", pcm });
@@ -526,6 +547,16 @@ async function loadNativeSpeechModelOnce(
       vadPath?: string,
     ) => {
       const result = await send({ kind: "transcribe", pcm, options, filterSilence, vadPath });
+      if (typeof result.text !== "string") throw new Error("Invalid speech process response.");
+      return { text: result.text };
+    },
+    transcribePcm16: async (
+      pcm16: Uint8Array,
+      options: NativeSpeechOptions,
+      filterSilence: boolean,
+      vadPath?: string,
+    ) => {
+      const result = await send({ kind: "transcribe", pcm16, options, filterSilence, vadPath });
       if (typeof result.text !== "string") throw new Error("Invalid speech process response.");
       return { text: result.text };
     },

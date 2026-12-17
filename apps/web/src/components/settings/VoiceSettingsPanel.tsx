@@ -677,6 +677,32 @@ function CleanupModelRow() {
   );
 }
 
+function useVoiceStatus(prepared: PreparedConnection | null) {
+  const [status, setStatus] = useState<EnvironmentSpeechStatus | null>(null);
+  const [connection, setConnection] = useState(prepared);
+  if (connection !== prepared) {
+    setConnection(prepared);
+    setStatus(null);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads speech status for a secondary caption host without pulling its full model catalog
+  useEffect(() => {
+    if (!prepared) return;
+    const abortController = new AbortController();
+    void runEnvironmentSpeech(getEnvironmentSpeechStatus(prepared), {
+      signal: abortController.signal,
+    }).then(
+      (nextStatus) => {
+        if (!abortController.signal.aborted) setStatus(nextStatus);
+      },
+      () => {},
+    );
+    return () => {
+      abortController.abort();
+    };
+  }, [prepared]);
+  return status;
+}
+
 function useVoiceModels(prepared: PreparedConnection | null) {
   const m = useMessages();
   const gt = useGT();
@@ -1468,15 +1494,14 @@ export function VoiceSettingsPanel() {
     (environment) => environment.environmentId === captionHostId,
   );
   const captionConnection = Option.getOrNull(usePreparedConnection(captionHostId ?? null));
-  const captionModels = useVoiceModels(
+  const captionHostStatus = useVoiceStatus(
     rawAudio &&
       captionHost?.serverConfig?.environment.capabilities.voiceCaptions &&
       captionHostId !== prepared?.environmentId
       ? captionConnection
       : null,
   );
-  const captionStatus =
-    captionHostId === prepared?.environmentId ? modelStatus : captionModels.status;
+  const captionStatus = captionHostId === prepared?.environmentId ? modelStatus : captionHostStatus;
 
   const members = settingsScope?.scope.members;
   const project =

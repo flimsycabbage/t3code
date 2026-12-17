@@ -376,6 +376,7 @@ import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   localVoiceCaptionAtom,
+  localVoiceCaptionKey,
   type LocalVoiceCaptionState,
 } from "../voice-input/localVoiceCaptions";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
@@ -846,9 +847,9 @@ function isMediaAttachment(attachment: ChatAttachment): boolean {
   );
 }
 
-const EMPTY_VOICE_CAPTION_TEXT_ATOM = Atom.make("");
 const EMPTY_VOICE_CAPTION_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false));
 const EMPTY_LOCAL_VOICE_CAPTION_ATOM = Atom.make<LocalVoiceCaptionState | null>(null);
+const EMPTY_VOICE_ATTACHMENT_IDS: ReadonlyArray<string> = [];
 const selectVoiceCaptionsSupported = (config: ServerConfig | null) =>
   config?.environment.capabilities.voiceCaptions === true;
 
@@ -866,9 +867,10 @@ function VoiceCaptionsCopyButton(props: {
   );
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const text = useAtomValue(
-    supported && canRead
-      ? attachmentEnvironment.voiceCaptionsText({ environmentId, attachmentIds })
-      : EMPTY_VOICE_CAPTION_TEXT_ATOM,
+    attachmentEnvironment.voiceCaptionsText({
+      environmentId,
+      attachmentIds: supported && canRead ? attachmentIds : EMPTY_VOICE_ATTACHMENT_IDS,
+    }),
   );
   if (!text) return null;
   return (
@@ -922,7 +924,8 @@ function VoiceCaptionBody(props: {
         {props.onRetry ? (
           <Pressable
             accessibilityRole="button"
-            className="min-h-11 justify-center active:opacity-70"
+            hitSlop={10}
+            className="active:opacity-70"
             onPress={props.onRetry}
           >
             <Text className={cn(statusClassName, "font-t3-medium underline")}>
@@ -968,14 +971,20 @@ function VoiceCaptionBody(props: {
 }
 
 function PendingVoiceCaption(props: {
+  readonly environmentId: EnvironmentId;
   readonly attachmentName: string;
+  readonly attachmentSizeBytes: number;
   readonly standalone: boolean;
   readonly bubbleColor: ColorValue;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly expanded: boolean;
   readonly onToggle: () => void;
 }) {
-  const localCaption = useAtomValue(localVoiceCaptionAtom(props.attachmentName));
+  const localCaption = useAtomValue(
+    localVoiceCaptionAtom(
+      localVoiceCaptionKey(props.environmentId, props.attachmentName, props.attachmentSizeBytes),
+    ),
+  );
   if (!localCaption) return null;
   return (
     <VoiceCaptionBody
@@ -995,6 +1004,7 @@ function VoiceCaption(props: {
   readonly messageId: MessageId;
   readonly attachmentId: string;
   readonly attachmentName?: string;
+  readonly attachmentSizeBytes?: number;
   readonly standalone: boolean;
   readonly bubbleColor: ColorValue;
   readonly textStyle: NativeMarkdownTextStyle;
@@ -1014,17 +1024,21 @@ function VoiceCaption(props: {
       : EMPTY_VOICE_CAPTION_RESULT_ATOM,
   );
   const localCaption = useAtomValue(
-    props.attachmentName
-      ? localVoiceCaptionAtom(props.attachmentName)
+    props.attachmentName !== undefined && props.attachmentSizeBytes !== undefined
+      ? localVoiceCaptionAtom(
+          localVoiceCaptionKey(environmentId, props.attachmentName, props.attachmentSizeBytes),
+        )
       : EMPTY_LOCAL_VOICE_CAPTION_ATOM,
   );
   const serverData = AsyncResult.getOrElse(result, () => null);
   const data =
-    serverData && serverData.status !== "none"
-      ? serverData.status === "running" && localCaption?.status === "ready"
+    serverData?.status === "ready" || serverData?.status === "failed"
+      ? serverData
+      : localCaption?.status === "ready"
         ? localCaption
-        : serverData
-      : localCaption;
+        : serverData && serverData.status !== "none"
+          ? serverData
+          : localCaption;
   if (!data) return null;
   return (
     <VoiceCaptionBody
@@ -2933,7 +2947,9 @@ function renderFeedEntry(
                       onPlaybackStart={props.onPlaybackStart}
                     />
                     <PendingVoiceCaption
+                      environmentId={props.environmentId}
                       attachmentName={attachment.name}
+                      attachmentSizeBytes={attachment.sizeBytes}
                       standalone
                       bubbleColor={userBubbleColor}
                       textStyle={styles.nativeTextStyle}
@@ -2959,6 +2975,7 @@ function renderFeedEntry(
                       messageId={message.id}
                       attachmentId={attachment.id}
                       attachmentName={attachment.name}
+                      attachmentSizeBytes={attachment.sizeBytes}
                       standalone
                       bubbleColor={userBubbleColor}
                       textStyle={styles.nativeTextStyle}
@@ -3045,7 +3062,9 @@ function renderFeedEntry(
                           onPlaybackStart={props.onPlaybackStart}
                         />
                         <PendingVoiceCaption
+                          environmentId={props.environmentId}
                           attachmentName={attachment.name}
+                          attachmentSizeBytes={attachment.sizeBytes}
                           standalone={false}
                           bubbleColor={userBubbleColor}
                           textStyle={styles.nativeTextStyle}
@@ -3081,6 +3100,7 @@ function renderFeedEntry(
                                 messageId={message.id}
                                 attachmentId={attachment.id}
                                 attachmentName={attachment.name}
+                                attachmentSizeBytes={attachment.sizeBytes}
                                 standalone={false}
                                 bubbleColor={userBubbleColor}
                                 textStyle={styles.nativeTextStyle}

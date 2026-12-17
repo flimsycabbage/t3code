@@ -374,7 +374,7 @@ export function SettingsVoiceRouteScreen() {
             />
             <SettingsSwitchRow
               label={gt`Transcribe sent recordings`}
-              subtitle={gt`Adds a transcript under recordings you send from this device. The thread’s computer transcribes them. The agent only gets the audio.`}
+              subtitle={gt`Adds a transcript under recordings you send from this device. The thread’s computer transcribes them. On Android, audio streams while you record and is discarded if you cancel. The agent only gets the audio.`}
               value={
                 AsyncResult.isSuccess(preferences) &&
                 preferences.value.voiceCaptionsEnabled === true

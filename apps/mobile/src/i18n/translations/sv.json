@@ -12137,7 +12137,7 @@
   ],
   "8555dc2bbbcff497": "Diktering på den här enheten kräver Android 12 eller senare och Googles taltjänster med stöd för ditt språk. Tangentbordets röstinmatning är separat.",
   "f643b88554b29310": "Diktering på den här enheten kräver iOS 26 eller senare, en enhet som stöds och ett språk som stöds. Tangentbordets diktering är separat.",
-  "d9b05db0cf39f748": "Lägger till en transkription under inspelningar som du skickar från den här enheten. Trådens dator transkriberar dem. Agenten får bara ljudet.",
+  "72e22d4de27c89e3": "Lägger till en transkription under inspelningar som du skickar från den här enheten. Trådens dator transkriberar dem. På Android strömmas ljudet medan du spelar in och kasseras om du avbryter. Agenten får bara ljudet.",
   "021b023373fce9de": "Håll in mikrofonen för att spela in och släpp för att skicka. Om modellen inte stöder ljud hamnar transkriptionen i ditt utkast.",
   "e24e7413a7f190ff": "Röstinmatning använder den första anslutna mikrofonen i listan. En trådbunden mikrofon eller Bluetooth-mikrofon läggs till med namn första gången du dikterar med den ansluten; fram till dess hamnar den under Annan. Svep åt vänster på en namngiven mikrofon för att glömma den. Android kan ändå använda en annan mikrofon om den föredragna inte kan dirigeras.",
   "a8d3f1c412a28aa6": "Röstinmatning använder den första anslutna mikrofonen i listan. En trådbunden mikrofon eller Bluetooth-mikrofon läggs till med namn första gången du dikterar med den ansluten; fram till dess hamnar den under Annan. Svep åt vänster på en namngiven mikrofon för att glömma den.",

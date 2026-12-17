@@ -8,14 +8,17 @@ import { AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { normalizeLocalVoiceCaption } from "./localVoiceCaptions";
+import { normalizeLocalVoiceCaption, type LiveVoiceCaptionOutcome } from "./localVoiceCaptions";
 import { runSpeech, voiceSpeechStatusAtom } from "./voiceDestination";
 
 const MAX_BUFFERED_PCM_BYTES = 2 * 1024 * 1024;
+// ~2 seconds of 16 kHz mono PCM16; a larger backlog on stop competes with the WAV upload.
+const MAX_FINISH_BACKLOG_BYTES = 64_000;
 
 export interface LiveVoiceCaptionHandle {
-  readonly promise: Promise<string | null>;
+  readonly promise: Promise<LiveVoiceCaptionOutcome>;
   readonly cancel: () => void;
+  readonly fedBytes: number;
 }
 
 interface ActiveLiveVoiceCaptionStreamer {
@@ -59,14 +62,15 @@ export function createLiveVoiceCaptionStreamer(input: {
   readonly createSocket?: (url: string) => WebSocket;
 }): ActiveLiveVoiceCaptionStreamer {
   const abortController = new AbortController();
-  const deferred = Promise.withResolvers<string | null>();
+  const deferred = Promise.withResolvers<LiveVoiceCaptionOutcome>();
   let buffered: Uint8Array[] = [];
   let bufferedBytes = 0;
+  let fedBytes = 0;
   let stream: ReturnType<typeof openSpeechStream> | null = null;
   let finishing = false;
   let closed = false;
 
-  const settle = (value: string | null) => {
+  const settle = (value: LiveVoiceCaptionOutcome) => {
     if (closed) return;
     closed = true;
     buffered = [];
@@ -76,16 +80,23 @@ export function createLiveVoiceCaptionStreamer(input: {
 
   const cancel = () => {
     if (closed) return;
-    settle(null);
+    settle({ kind: "failed" });
     abortController.abort();
     stream?.cancel();
     stream = null;
   };
 
   const finishStream = (active: ReturnType<typeof openSpeechStream>) => {
+    if (active.pendingBytes() > MAX_FINISH_BACKLOG_BYTES) {
+      cancel();
+      return;
+    }
     void active.finish().then(
-      (text) => settle(normalizeLocalVoiceCaption(text)),
-      () => settle(null),
+      (raw) => {
+        const text = normalizeLocalVoiceCaption(raw);
+        settle(text ? { kind: "text", text } : { kind: "silence" });
+      },
+      () => settle({ kind: "failed" }),
     );
   };
 
@@ -93,7 +104,11 @@ export function createLiveVoiceCaptionStreamer(input: {
     .getStreamUrl(abortController.signal)
     .then((url) => {
       if (closed || abortController.signal.aborted || !input.canSend()) {
-        settle(null);
+        settle({ kind: "failed" });
+        return;
+      }
+      if (finishing && bufferedBytes > MAX_FINISH_BACKLOG_BYTES) {
+        cancel();
         return;
       }
       const opened = openSpeechStream({
@@ -101,10 +116,12 @@ export function createLiveVoiceCaptionStreamer(input: {
         options: { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechRemoveFillerWords: false },
         audioEncoding: "pcm16",
         partialText: false,
+        background: true,
+        maxPendingBytes: MAX_BUFFERED_PCM_BYTES,
         signal: abortController.signal,
         canSend: input.canSend,
         onText: () => {},
-        onError: () => settle(null),
+        onError: () => settle({ kind: "failed" }),
         ...(input.createSocket ? { createSocket: input.createSocket } : {}),
       });
       stream = opened;
@@ -113,17 +130,18 @@ export function createLiveVoiceCaptionStreamer(input: {
       }
       buffered = [];
       bufferedBytes = 0;
-      if (finishing) {
+      if (finishing && !closed) {
         finishStream(opened);
       }
     })
-    .catch(() => settle(null));
+    .catch(() => settle({ kind: "failed" }));
 
   return {
     uri: input.uri,
     feed: (pcm) => {
       if (closed || finishing || pcm.byteLength === 0) return;
       if (stream) {
+        fedBytes += pcm.byteLength;
         stream.feedPcm16(pcm);
         return;
       }
@@ -131,6 +149,7 @@ export function createLiveVoiceCaptionStreamer(input: {
         cancel();
         return;
       }
+      fedBytes += pcm.byteLength;
       buffered.push(pcm);
       bufferedBytes += pcm.byteLength;
     },
@@ -139,9 +158,11 @@ export function createLiveVoiceCaptionStreamer(input: {
         finishing = true;
         if (stream && !closed) {
           finishStream(stream);
+        } else if (!stream && bufferedBytes > MAX_FINISH_BACKLOG_BYTES) {
+          cancel();
         }
       }
-      return { promise: deferred.promise, cancel };
+      return { promise: deferred.promise, cancel, fedBytes };
     },
     cancel,
   };

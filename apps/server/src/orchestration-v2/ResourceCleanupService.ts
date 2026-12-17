@@ -125,15 +125,15 @@ export const layer = Layer.effect(
                     relativePath: `${attachmentId}.${extension}`,
                   })
                 : null);
-            return path === null
-              ? Effect.void
-              : removeAttachmentFiles(fileSystem, path).pipe(
-                  Effect.andThen(captions.reclaim(attachmentId)),
-                  Effect.mapError(
-                    (cause) =>
-                      new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
-                  ),
-                );
+            const cleanupFile =
+              path === null ? Effect.void : removeAttachmentFiles(fileSystem, path);
+            return cleanupFile.pipe(
+              Effect.andThen(captions.reclaim(attachmentId)),
+              Effect.mapError(
+                (cause) =>
+                  new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
+              ),
+            );
           },
           { discard: true, concurrency: 4 },
         );

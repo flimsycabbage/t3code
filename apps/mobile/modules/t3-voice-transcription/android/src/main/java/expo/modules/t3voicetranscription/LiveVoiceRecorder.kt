@@ -39,7 +39,7 @@ internal class LiveVoiceRecorder(
   val uri: String? get() = capture?.file?.let { Uri.fromFile(it).toString() }
 
   @Suppress("TooGenericExceptionCaught") // Release native handles for every setup failure.
-  fun prepare(streamPcm: Boolean = false) {
+  fun prepare(streamPcm: Boolean = false, recordPcmOnly: Boolean = false) {
     check(capture?.isRecording != true) { "Another voice recording is active." }
     capture?.abort()
     pipe?.close()
@@ -67,19 +67,24 @@ internal class LiveVoiceRecorder(
       check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone could not prepare." }
       val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
       val fileUri = Uri.fromFile(file).toString()
-      val mlPipe = if (streamPcm) null else PcmPipe.open()
-      val output: PcmOutput = mlPipe ?: object : PcmOutput {
-        override suspend fun write(buffer: ByteArray, count: Int) {
-          if (count <= 0) return
-          val chunk = if (count == buffer.size) buffer else buffer.copyOf(count)
-          emit("pcmChunk", mapOf("uri" to fileUri, "pcm" to chunk))
+      val rawPcm = streamPcm || recordPcmOnly
+      val mlPipe = if (rawPcm) null else PcmPipe.open()
+      val output: PcmOutput? = when {
+        mlPipe != null -> mlPipe
+        streamPcm -> object : PcmOutput {
+          override suspend fun write(buffer: ByteArray, count: Int) {
+            if (count <= 0) return
+            // Always copy because the coalescing buffer is reused on the next write.
+            emit("pcmChunk", mapOf("uri" to fileUri, "pcm" to buffer.copyOf(count)))
+          }
+
+          override fun finish() = Unit
+
+          override fun verifyConsumed() = Unit
+
+          override fun close() = Unit
         }
-
-        override fun finish() = Unit
-
-        override fun verifyConsumed() = Unit
-
-        override fun close() = Unit
+        else -> null
       }
       try {
         capture = LivePcmCapture(
@@ -114,7 +119,7 @@ internal class LiveVoiceRecorder(
           },
           file,
           output,
-          paceOutput = !streamPcm
+          paceOutput = !rawPcm
         )
         audio = recorder
         pipe = mlPipe
@@ -162,7 +167,7 @@ internal class LiveVoiceRecorder(
     "canRecord" to (capture != null),
     "isRecording" to (capture?.isRecording == true),
     "durationMillis" to (capture?.bytes?.div(32) ?: 0),
-    "fileSize" to (capture?.file?.length() ?: 0),
+    "fileSize" to (capture?.bytes ?: 0L),
     "metering" to (capture?.metering ?: -160.0),
     "mediaServicesDidReset" to false,
     "url" to uri

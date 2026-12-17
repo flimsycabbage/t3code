@@ -12267,7 +12267,7 @@
   ],
   "8555dc2bbbcff497": "Diktieren auf diesem Gerät erfordert Android 12 oder neuer und Google-Sprachdienste, die deine Sprache unterstützen. Die Spracheingabe deiner Tastatur ist davon unabhängig.",
   "f643b88554b29310": "Diktieren auf diesem Gerät erfordert iOS 26 oder neuer, ein unterstütztes Gerät und eine unterstützte Sprache. Das Diktieren deiner Tastatur ist davon unabhängig.",
-  "d9b05db0cf39f748": "Fügt unter Aufnahmen, die du von diesem Gerät sendest, ein Transkript hinzu. Der Computer des Threads transkribiert sie. Der Agent erhält nur das Audio.",
+  "72e22d4de27c89e3": "Fügt unter Aufnahmen, die du von diesem Gerät sendest, ein Transkript hinzu. Der Computer des Threads transkribiert sie. Unter Android wird Audio bereits während der Aufnahme gestreamt und beim Abbrechen verworfen. Der Agent erhält nur das Audio.",
   "021b023373fce9de": "Halte das Mikrofon zum Aufnehmen gedrückt und lass zum Senden los. Wenn das Modell kein Audio unterstützt, wird der Text in deinen Entwurf eingefügt.",
   "e24e7413a7f190ff": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste. Ein kabelgebundenes oder Bluetooth-Mikrofon wird beim ersten Diktieren mit ihm namentlich hinzugefügt; bis dahin fällt es unter „Sonstige“. Wische auf einem benannten Mikrofon nach links, um es zu vergessen. Android verwendet eventuell trotzdem ein anderes Mikrofon, wenn das bevorzugte nicht geroutet werden kann.",
   "a8d3f1c412a28aa6": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste. Ein kabelgebundenes oder Bluetooth-Mikrofon wird beim ersten Diktieren mit ihm namentlich hinzugefügt; bis dahin fällt es unter „Sonstige“. Wische auf einem benannten Mikrofon nach links, um es zu vergessen.",

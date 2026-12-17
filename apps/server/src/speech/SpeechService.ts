@@ -154,6 +154,8 @@ export type SpeechStream = {
 export type SpeechStreamWire = {
   readonly audioEncoding: SpeechAudioEncoding;
   readonly partialText: boolean;
+  readonly background?: boolean;
+  readonly onPreempt?: () => void;
 };
 const DEFAULT_STREAM_WIRE: SpeechStreamWire = { audioEncoding: "float32", partialText: true };
 
@@ -186,6 +188,7 @@ export class SpeechService extends Context.Service<
       pcmBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
       encoding?: SpeechAudioEncoding,
+      background?: boolean,
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
@@ -251,6 +254,7 @@ const make = Effect.gen(function* () {
   let activeTranscriptions = 0;
   // One native request at a time; the slot is a promise so unload waits for it.
   let activeOperation: Promise<unknown> | undefined;
+  let activeBackgroundPreempt: (() => void) | undefined;
   let closing = false;
   // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Cached native workers must also stop on service shutdown.
   let lifetime = new AbortController();
@@ -436,20 +440,30 @@ const make = Effect.gen(function* () {
     // A prewarm may be loading another model or acceleration; wait for it, then check again.
     for (let pending = loading; pending; pending = loading) await pending.catch(() => undefined);
     signal.throwIfAborted();
-    if (model && loadedModelId === definition.id && loadedAcceleration === acceleration) {
+    if (
+      model &&
+      model.isAlive?.() !== false &&
+      loadedModelId === definition.id &&
+      loadedAcceleration === acceleration
+    ) {
       scheduleAfterLoad();
       return model;
     }
     // A prewarm holds no busy slot, so it must not replace the worker a recording is using.
     if (prewarmTimeout !== undefined && (closing || activeOperation))
       throw new SpeechBusyError({ operation: "model preparation" });
+    // Caller abort cancels only an in-flight load; once cached, service lifetime owns the worker.
+    const loadController = new AbortController();
+    const abortLoad = () => loadController.abort();
+    signal.addEventListener("abort", abortLoad, { once: true });
+    if (signal.aborted) loadController.abort();
     // No await before `loading = pending`: a caller that arrives during disposal joins this load.
     const pending = disposeModel()
       .then(() => {
         signal.throwIfAborted();
         return nativeRuntime.loadNativeSpeechModel(
           modelPath,
-          signal,
+          AbortSignal.any([loadController.signal, lifetime.signal]),
           undefined,
           acceleration,
           vadPath,
@@ -457,6 +471,7 @@ const make = Effect.gen(function* () {
         );
       })
       .then(async (loaded) => {
+        signal.removeEventListener("abort", abortLoad);
         if (closing || signal.aborted) {
           await loaded.dispose();
           signal.throwIfAborted();
@@ -467,6 +482,9 @@ const make = Effect.gen(function* () {
         loadedAcceleration = acceleration;
         scheduleAfterLoad();
         return loaded;
+      })
+      .finally(() => {
+        signal.removeEventListener("abort", abortLoad);
       });
     const release = () => {
       if (loading === pending) loading = undefined;
@@ -490,30 +508,43 @@ const make = Effect.gen(function* () {
   // A failed load or discarded stream can also leave no model to start the idle timer.
   const releaseIfUnloaded = Effect.suspend(() => (model ? Effect.void : cleanupTagger.release));
 
+  const preemptBackground = Effect.suspend(() => {
+    const preempt = activeBackgroundPreempt;
+    const pending = activeOperation;
+    if (!preempt || !pending) return Effect.void;
+    preempt();
+    return Effect.promise(() => pending).pipe(Effect.timeout("3 seconds"), Effect.ignore);
+  });
+
   // The busy slot is released by a finalizer, so interrupting the fiber frees it at
   // once instead of waiting for native work that may never settle.
   const exclusive = <A, E, R>(
     operation: string,
     effect: Effect.Effect<A, E, R>,
     blockedByDownload = () => Boolean(downloading),
+    preempt = true,
   ) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.suspend<A, E | SpeechBusyError, R>(() => {
-        if (closing || activeOperation || blockedByDownload())
-          return Effect.fail(new SpeechBusyError({ operation }));
-        const gate = Promise.withResolvers<void>();
-        activeOperation = gate.promise;
-        return restore(effect).pipe(
-          Effect.ensuring(releaseIfUnloaded),
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (activeOperation === gate.promise) activeOperation = undefined;
-              scheduleUnload();
-              gate.resolve();
-            }),
-          ),
-        );
-      }),
+    (preempt ? preemptBackground : Effect.void).pipe(
+      Effect.andThen(
+        Effect.uninterruptibleMask((restore) =>
+          Effect.suspend<A, E | SpeechBusyError, R>(() => {
+            if (closing || activeOperation || blockedByDownload())
+              return Effect.fail(new SpeechBusyError({ operation }));
+            const gate = Promise.withResolvers<void>();
+            activeOperation = gate.promise;
+            return restore(effect).pipe(
+              Effect.ensuring(releaseIfUnloaded),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (activeOperation === gate.promise) activeOperation = undefined;
+                  scheduleUnload();
+                  gate.resolve();
+                }),
+              ),
+            );
+          }),
+        ),
+      ),
     );
 
   const readSettings = (operation: string) =>
@@ -720,17 +751,36 @@ const make = Effect.gen(function* () {
   });
 
   const transcribe: SpeechService["Service"]["transcribe"] = Effect.fn("SpeechService.transcribe")(
-    function* (pcmBytes, options, encoding = "float32") {
+    function* (pcmBytes, options, encoding = "float32", background = false) {
       const settings = yield* readSettings("transcription");
       return yield* exclusive(
         "transcription",
         Effect.gen(function* () {
           yield* requireSupported;
-          const pcm = yield* Effect.try({
-            try: () => decodeSpeechPcm(pcmBytes, encoding),
-            catch: (cause) => speechError("transcription", cause),
-          });
-          if (pcm.length === 0) return "";
+          let pcmFloat: Float32Array | undefined;
+          if (encoding === "pcm16") {
+            if (!isPcm16Length(pcmBytes.byteLength)) {
+              return yield* new SpeechInvalidAudioError({
+                byteLength: pcmBytes.byteLength,
+                message: "audio must be 16 kHz mono PCM16",
+              });
+            }
+          } else {
+            pcmFloat = yield* Effect.try({
+              try: () => decodeSpeechPcm(pcmBytes, encoding),
+              catch: (cause) => speechError("transcription", cause),
+            });
+            if (pcmFloat.length === 0) return "";
+          }
+          // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Foreground speech requests preempt background batch captions immediately.
+          const preemptController = background ? new AbortController() : undefined;
+          const bgPreempt = preemptController ? () => preemptController.abort() : undefined;
+          const disarmBackgroundPreempt = () => {
+            if (bgPreempt && activeBackgroundPreempt === bgPreempt) {
+              activeBackgroundPreempt = undefined;
+            }
+          };
+          if (bgPreempt) activeBackgroundPreempt = bgPreempt;
           activeTranscriptions += 1;
           return yield* Effect.gen(function* () {
             const definition = selectedModel(settings);
@@ -743,16 +793,23 @@ const make = Effect.gen(function* () {
               [installedModelPath(definition), store.installedPath(SILERO_VAD)],
               { concurrency: "unbounded" },
             );
+            const operationSignal = (signal: AbortSignal) =>
+              preemptController
+                ? AbortSignal.any([signal, preemptController.signal, lifetime.signal])
+                : AbortSignal.any([signal, lifetime.signal]);
             const loaded = yield* Effect.tryPromise({
               try: (signal) =>
                 loadModel(
                   modelPath,
                   definition,
-                  AbortSignal.any([signal, lifetime.signal]),
+                  operationSignal(signal),
                   settings.speechAcceleration,
                   installedVadPath,
                 ),
-              catch: (cause) => speechError("model preparation", cause),
+              catch: (cause) =>
+                preemptController?.signal.aborted
+                  ? new SpeechBusyError({ operation: "transcription" })
+                  : speechError("model preparation", cause),
             });
             const vadPath = yield* silenceModelPath(loaded, options, false);
             const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
@@ -763,14 +820,18 @@ const make = Effect.gen(function* () {
               inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
             const transcribeWith = (inference: LoadedModel) =>
               Effect.tryPromise({
-                try: (signal) => {
-                  // Interruption kills the isolated process; the next request reloads the model.
-                  signal.addEventListener("abort", () => dropModel(inference), { once: true });
-                  const hint = nativeSpeechLanguage(inference.languages, language);
-                  return inference.transcribe(
-                    pcm,
-                    {
-                      timestamps: "none",
+                try: async (signal) => {
+                  const combined = operationSignal(signal);
+                  if (combined.aborted) {
+                    throw new SpeechBusyError({ operation: "transcription" });
+                  }
+                  // Interruption or foreground preemption kills the isolated process; the next request reloads.
+                  const onAbort = () => dropModel(inference);
+                  combined.addEventListener("abort", onAbort, { once: true });
+                  try {
+                    const hint = nativeSpeechLanguage(inference.languages, language);
+                    const nativeOptions = {
+                      timestamps: "none" as const,
                       ...(hint ? { language: hint } : {}),
                       ...(translateToEnglish
                         ? { task: "translate" as const, targetLanguage: "en" as const }
@@ -778,29 +839,47 @@ const make = Effect.gen(function* () {
                       ...(vocabularyFor(inference).length > 0
                         ? { vocabulary: recognitionWords }
                         : {}),
-                    },
-                    options.speechSilenceFiltering,
-                    vadPath,
-                  );
+                    };
+                    if (encoding === "pcm16" && inference.transcribePcm16) {
+                      return await inference.transcribePcm16(
+                        pcmBytes,
+                        nativeOptions,
+                        options.speechSilenceFiltering,
+                        vadPath,
+                      );
+                    }
+                    pcmFloat ??= decodeSpeechPcm(pcmBytes, encoding);
+                    return await inference.transcribe(
+                      pcmFloat,
+                      nativeOptions,
+                      options.speechSilenceFiltering,
+                      vadPath,
+                    );
+                  } finally {
+                    combined.removeEventListener("abort", onAbort);
+                  }
                 },
                 catch: (cause) => {
                   dropModel(inference);
-                  return speechError("inference", cause);
+                  return preemptController?.signal.aborted
+                    ? new SpeechBusyError({ operation: "transcription" })
+                    : speechError("inference", cause);
                 },
               });
             let inference = loaded;
             const result = yield* transcribeWith(loaded).pipe(
               Effect.catch((error) => {
-                if (!canRetryOnCpu(settings.speechAcceleration, loaded)) return Effect.fail(error);
+                if (
+                  preemptController?.signal.aborted ||
+                  !canRetryOnCpu(settings.speechAcceleration, loaded)
+                )
+                  return Effect.fail(error);
                 return Effect.tryPromise({
-                  try: (signal) =>
-                    loadModel(
-                      modelPath,
-                      definition,
-                      AbortSignal.any([signal, lifetime.signal]),
-                      "cpu",
-                    ),
-                  catch: (cause) => speechError("model preparation", cause),
+                  try: (signal) => loadModel(modelPath, definition, operationSignal(signal), "cpu"),
+                  catch: (cause) =>
+                    preemptController?.signal.aborted
+                      ? new SpeechBusyError({ operation: "transcription" })
+                      : speechError("model preparation", cause),
                 }).pipe(
                   Effect.flatMap((cpu) => {
                     autoCpuModel = definition.id;
@@ -810,6 +889,7 @@ const make = Effect.gen(function* () {
                 );
               }),
             );
+            disarmBackgroundPreempt();
             const correct = makeSpeechTextCorrector(
               vocabularyFor(inference).length > 0 ? [] : customWords,
               dictionary,
@@ -824,12 +904,14 @@ const make = Effect.gen(function* () {
           }).pipe(
             Effect.ensuring(
               Effect.sync(() => {
+                disarmBackgroundPreempt();
                 activeTranscriptions -= 1;
               }),
             ),
           );
         }),
         () => downloading?.modelId === selectedModel(settings).id,
+        !background,
       );
     },
   );
@@ -849,10 +931,18 @@ const make = Effect.gen(function* () {
     let closed = false;
     let started = false;
     let loaded: LoadedModel | undefined;
+    if (!wire.background) yield* preemptBackground;
+    const preempt = wire.background
+      ? () => {
+          if (!finished) controller.abort();
+          wire.onPreempt?.();
+        }
+      : undefined;
     yield* Effect.acquireRelease(
       Effect.suspend(() => {
         if (closing || activeOperation) return Effect.fail(new SpeechBusyError({ operation }));
         activeOperation = released.promise;
+        if (preempt) activeBackgroundPreempt = preempt;
         activeTranscriptions += 1;
         return Effect.void;
       }),
@@ -860,6 +950,7 @@ const make = Effect.gen(function* () {
         Effect.sync(() => {
           activeTranscriptions -= 1;
           if (activeOperation === released.promise) activeOperation = undefined;
+          if (preempt && activeBackgroundPreempt === preempt) activeBackgroundPreempt = undefined;
           scheduleUnload();
           released.resolve();
         }),
@@ -925,15 +1016,16 @@ const make = Effect.gen(function* () {
         },
         options.speechSilenceFiltering,
         vadPath,
+        ...(wire.partialText ? [] : [false]),
       );
       correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
       started = true;
     };
-    // Audio already fed is kept only when a CPU restart is still possible.
+    // Audio already fed is kept only when a CPU restart is still possible (background captions fall back to WAV).
     const received: Float32Array[] = [];
     let retriedOnCpu = false;
     const shouldRetainForRetry = () =>
-      !retriedOnCpu && canRetryOnCpu(settings.speechAcceleration, streamModel);
+      !wire.background && !retriedOnCpu && canRetryOnCpu(settings.speechAcceleration, streamModel);
     const recoverOnCpu = async (cause: unknown) => {
       started = false;
       if (closed || signal.aborted || retriedOnCpu) throw cause;

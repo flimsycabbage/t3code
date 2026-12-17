@@ -12293,7 +12293,7 @@
   ],
   "8555dc2bbbcff497": "La dictée sur cet appareil nécessite Android 12 ou une version ultérieure et des services vocaux Google compatibles avec votre langue. La saisie vocale de votre clavier est distincte.",
   "f643b88554b29310": "La dictée sur cet appareil nécessite iOS 26 ou une version ultérieure, un appareil compatible et une langue prise en charge. La dictée de votre clavier est distincte.",
-  "d9b05db0cf39f748": "Ajoute une transcription sous les enregistrements envoyés depuis cet appareil. L’ordinateur du fil les transcrit. L’agent ne reçoit que l’audio.",
+  "72e22d4de27c89e3": "Ajoute une transcription sous les enregistrements envoyés depuis cet appareil. L’ordinateur du fil les transcrit. Sur Android, l’audio est diffusé pendant l’enregistrement et supprimé si vous annulez. L’agent ne reçoit que l’audio.",
   "021b023373fce9de": "Maintenez le micro enfoncé pour enregistrer, puis relâchez pour envoyer. Si le modèle ne prend pas en charge l’audio, la transcription est ajoutée à votre brouillon.",
   "e24e7413a7f190ff": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier. Android peut quand même utiliser un autre microphone si le microphone préféré ne peut pas être sélectionné.",
   "a8d3f1c412a28aa6": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier.",

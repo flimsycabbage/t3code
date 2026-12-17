@@ -40,7 +40,10 @@ export function createAttachmentEnvironmentAtoms<R, E>(
     completedTtlMs: 30 * 60_000,
   });
   const voiceCaptionsTextFamily = Atom.family((key: string) => {
-    const [environmentId, ...attachmentIds] = key.split("\0") as [EnvironmentId, ...string[]];
+    const [environmentId, attachmentIds] = JSON.parse(key) as [
+      EnvironmentId,
+      ReadonlyArray<string>,
+    ];
     return Atom.make((get) => {
       const parts: string[] = [];
       for (const attachmentId of attachmentIds) {
@@ -62,7 +65,7 @@ export function createAttachmentEnvironmentAtoms<R, E>(
     }) =>
       target.attachmentIds.length === 0
         ? EMPTY_VOICE_CAPTIONS_TEXT_ATOM
-        : voiceCaptionsTextFamily(`${target.environmentId}\0${target.attachmentIds.join("\0")}`),
+        : voiceCaptionsTextFamily(JSON.stringify([target.environmentId, target.attachmentIds])),
     transcribeVoiceAttachment: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:attachments:transcribe-voice",
       tag: WS_METHODS.attachmentsTranscribeVoice,

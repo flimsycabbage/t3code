@@ -31,10 +31,12 @@ internal interface PcmCaptureSource {
   fun release()
 }
 
+internal const val STREAM_COALESCE_BYTES = 12800
+
 internal class LivePcmCapture(
   private val source: PcmCaptureSource,
   val file: File,
-  private val output: PcmOutput,
+  private val output: PcmOutput?,
   private val clock: TimeSource = TimeSource.Monotonic,
   private val paceOutput: Boolean = true
 ) {
@@ -70,7 +72,7 @@ internal class LivePcmCapture(
       }
       result = finishSource(result)
       inputExhausted = result.isSuccess
-      result = runCatching { output.finish() }.fold(
+      result = runCatching { output?.finish() }.fold(
         onSuccess = { result },
         onFailure = { failure -> mergeFailure(result, failure) }
       )
@@ -83,7 +85,7 @@ internal class LivePcmCapture(
             finishSource(Result.failure(error ?: CancellationException("Capture stopped.")))
           completion.complete(result)
           microphoneStopped.complete(result)
-          runCatching { output.finish() }
+          runCatching { output?.finish() }
         }
       }
     }
@@ -93,11 +95,28 @@ internal class LivePcmCapture(
     seconds: Double,
     onFinished: (Throwable?) -> Unit
   ) = coroutineScope {
+    val sink = output
+    if (sink == null) {
+      val result = finishSource(runCatching { captureChunks(seconds, null) })
+      microphoneStopped.complete(result)
+      if (result.exceptionOrNull() !is CancellationException) onFinished(result.exceptionOrNull())
+      result.getOrThrow()
+      return@coroutineScope
+    }
     val started = clock.markNow()
     val chunks = Channel<ByteArray>(100)
     var sent = 0L
     val sender = launch {
       var deadline = 0L
+      val pending = if (paceOutput) null else ByteArray(STREAM_COALESCE_BYTES)
+      var pendingBytes = 0
+      suspend fun flushPending() {
+        val batch = pending ?: return
+        if (pendingBytes <= 0) return
+        val count = pendingBytes
+        pendingBytes = 0
+        runCatching { sink.write(batch, count) }
+      }
       for (chunk in chunks) {
         if (paceOutput) {
           deadline = maxOf(
@@ -105,14 +124,23 @@ internal class LivePcmCapture(
             started.elapsedNow().inWholeMilliseconds
           )
           delay((deadline - started.elapsedNow().inWholeMilliseconds).coerceAtLeast(0))
-          output.write(chunk, chunk.size)
+          sink.write(chunk, chunk.size)
           deadline = started.elapsedNow().inWholeMilliseconds
         } else {
-          // Best-effort live streaming must never fail or stall raw audio capture.
-          runCatching { output.write(chunk, chunk.size) }
+          // Coalesce 100 ms capture reads to ~400 ms batches to cut bridge and WS frame churn by 75%.
+          var offset = 0
+          val batch = pending!!
+          while (offset < chunk.size) {
+            val copy = minOf(chunk.size - offset, batch.size - pendingBytes)
+            System.arraycopy(chunk, offset, batch, pendingBytes, copy)
+            pendingBytes += copy
+            offset += copy
+            if (pendingBytes == batch.size) flushPending()
+          }
         }
         sent += chunk.size
       }
+      if (!paceOutput) flushPending()
     }
     val result = finishSource(runCatching { captureChunks(seconds, chunks) })
     if (paceOutput) {
@@ -126,14 +154,14 @@ internal class LivePcmCapture(
       // Drain emitted chunks before stop() resolves so stream finish never races the final tail.
       chunks.close()
       sender.join()
-      runCatching { output.finish() }
+      runCatching { sink.finish() }
       microphoneStopped.complete(result)
       if (result.exceptionOrNull() !is CancellationException) onFinished(result.exceptionOrNull())
       result.getOrThrow()
     }
   }
 
-  private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>) {
+  private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>?) {
     val buffer = ByteArray(3200)
     var drained = 0
     file.outputStream().use { stream ->
@@ -155,12 +183,14 @@ internal class LivePcmCapture(
           }
         }
         stream.write(buffer, 0, count)
-        // Keep draining the microphone while inference starts or applies backpressure.
-        if (!chunks.trySend(buffer.copyOf(count)).isSuccess && paceOutput) {
-          throw VoiceTranscriptionException(
-            "audio-overflow",
-            "Speech recognition fell behind capture."
-          )
+        if (chunks != null) {
+          // Keep draining the microphone while inference starts or applies backpressure.
+          if (!chunks.trySend(buffer.copyOf(count)).isSuccess && paceOutput) {
+            throw VoiceTranscriptionException(
+              "audio-overflow",
+              "Speech recognition fell behind capture."
+            )
+          }
         }
         bytes += count
         var peak = 0
@@ -177,7 +207,7 @@ internal class LivePcmCapture(
     stopping = true
     if (worker == null) {
       finishSource(Result.success(Unit)).getOrThrow()
-      output.finish()
+      output?.finish()
       return
     }
     try {
@@ -198,7 +228,7 @@ internal class LivePcmCapture(
     stopping = true
     worker?.cancel()
     runCatching { stopSource() }
-    runCatching { output.finish() }
+    runCatching { output?.finish() }
     if (worker == null) {
       val result = finishSource(Result.failure(CancellationException("Capture was cancelled.")))
       completion.complete(result)

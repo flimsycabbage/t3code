@@ -26,9 +26,11 @@ import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { requestVoiceCaptionsForMessage } from "../../state/threadOutboxDelivery";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import { voiceCaptionsEnabledAtom } from "../voice-input/VoiceInputProvider";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -147,11 +149,12 @@ export function useStartSideChat() {
       }
     }
     const { titleSeed, ...content } = message;
+    const messageId = MessageId.make(uuidv4());
     const turn = await startTurn({
       environmentId: source.environmentId,
       input: {
         threadId: targetThreadId,
-        message: { messageId: MessageId.make(uuidv4()), role: "user", ...content },
+        message: { messageId, role: "user", ...content },
         modelSelection: settings.modelSelection,
         titleSeed,
         runtimeMode: settings.runtimeMode,
@@ -166,6 +169,14 @@ export function useStartSideChat() {
       alertFailure(turn, gt`Could not send the side chat message.`);
       discard();
       return false;
+    }
+    if (appAtomRegistry.get(voiceCaptionsEnabledAtom) && content.attachments?.length) {
+      requestVoiceCaptionsForMessage({
+        environmentId: source.environmentId,
+        threadId: targetThreadId,
+        messageId,
+        attachments: content.attachments.filter((attachment) => attachment.type === "file"),
+      });
     }
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: source.environmentId,

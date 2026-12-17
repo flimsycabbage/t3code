@@ -92,17 +92,20 @@ function makeHarness(options: {
       threadId: ThreadId,
       messageId: MessageId,
       wav: Uint8Array = sampleWav,
+      name = "recording-1797361807865.wav",
+      append = false,
     ) {
       const id = ChatAttachmentId.make(createAttachmentId(threadId, ".wav")!);
       yield* fs.writeFile(path.join(attachmentsDir, `${id}.wav`), wav);
       const attachment: ChatAttachment = {
         type: "file",
         id,
-        name: "recording-1797361807865.wav",
+        name,
         mimeType: "audio/wav",
         sizeBytes: wav.byteLength,
       };
-      messages.set(messageId, { role: "user", attachments: [attachment] });
+      const existing = append ? (messages.get(messageId)?.attachments ?? []) : [];
+      messages.set(messageId, { role: "user", attachments: [...existing, attachment] });
       return id;
     });
 
@@ -331,6 +334,151 @@ it.effect(
         });
         assert.strictEqual(transcribeCalls, 1);
         yield* Fiber.join(fallbackSub.fiber);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "guards job identity across reclaim and preserves replacement subscribers when old streams finalize",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let calls = 0;
+        const firstStarted = yield* Deferred.make<void>();
+        const firstFinish = yield* Deferred.make<string>();
+        const secondFinish = yield* Deferred.make<string>();
+        const harness = yield* makeHarness({
+          transcribe: () =>
+            Effect.suspend(() => {
+              calls += 1;
+              if (calls === 1) {
+                return Deferred.succeed(firstStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(firstFinish)),
+                );
+              }
+              return Deferred.await(secondFinish);
+            }),
+        });
+        const threadId = ThreadId.make("thread-race");
+        const messageId = MessageId.make("msg-race");
+        const id = yield* harness.addRecording(threadId, messageId);
+        const sub1 = yield* harness.subscribeToQueue(id);
+        assert.deepStrictEqual(sub1.initial, { status: "none" });
+
+        // First job starts, then gets reclaimed and a second job starts for the same id.
+        yield* harness.captions.transcribeMessage({ threadId, messageId });
+        assert.deepStrictEqual(yield* Queue.take(sub1.events), { status: "running" });
+        yield* Deferred.await(firstStarted);
+
+        yield* harness.captions.reclaim(id);
+        assert.deepStrictEqual(yield* Queue.take(sub1.events), { status: "none" });
+
+        yield* harness.captions.transcribeMessage({ threadId, messageId });
+        assert.deepStrictEqual(yield* Queue.take(sub1.events), { status: "running" });
+
+        // Stale first recognition finishing must NOT write or complete the newer job.
+        yield* Deferred.succeed(firstFinish, "Stale transcript");
+        yield* Deferred.succeed(secondFinish, "Fresh transcript");
+        assert.deepStrictEqual(yield* Queue.take(sub1.events), {
+          status: "ready",
+          text: "Fresh transcript",
+        });
+
+        // Reclaim and open a replacement subscriber before sub1's fiber finishes joining.
+        yield* harness.captions.reclaim(id);
+        const sub2 = yield* harness.subscribeToQueue(id);
+        assert.deepStrictEqual(sub2.initial, { status: "none" });
+        yield* Fiber.join(sub1.fiber);
+
+        // Replacement subscriber must still receive updates after sub1's finalizer ran.
+        yield* harness.captions.transcribeMessage({
+          threadId,
+          messageId,
+          text: "Replacement update",
+        });
+        assert.deepStrictEqual(yield* Queue.take(sub2.events), {
+          status: "ready",
+          text: "Replacement update",
+        });
+        yield* Fiber.join(sub2.fiber);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "recovers from SQLite write failures and scopes attachmentName/sizeBytes requests precisely",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          transcribe: () => Effect.succeed("Recovered transcript"),
+        });
+        const threadId = ThreadId.make("thread-sql");
+        const messageId = MessageId.make("msg-sql");
+        const firstId = yield* harness.addRecording(
+          threadId,
+          messageId,
+          sampleWav,
+          "recording-1797361807001.wav",
+        );
+        const sub1 = yield* harness.subscribeToQueue(firstId);
+        assert.deepStrictEqual(sub1.initial, { status: "none" });
+
+        // Force a SQLite INSERT failure once via a temporary trigger.
+        yield* harness.sql`
+          CREATE TEMP TRIGGER fail_caption_insert
+          BEFORE INSERT ON attachment_voice_captions
+          BEGIN
+            SELECT RAISE(ABORT, 'disk full');
+          END
+        `;
+        yield* harness.captions.transcribeMessage({ threadId, messageId });
+        assert.deepStrictEqual(yield* Queue.take(sub1.events), { status: "running" });
+        assert.deepStrictEqual(yield* Queue.take(sub1.events), { status: "failed" });
+
+        // Dropping the trigger lets retry recover instead of stranding in "running".
+        yield* harness.sql`DROP TRIGGER temp.fail_caption_insert`;
+        yield* harness.captions.transcribeMessage({ threadId, messageId, attachmentId: firstId });
+        assert.deepStrictEqual(yield* Queue.take(sub1.events), { status: "running" });
+        assert.deepStrictEqual(yield* Queue.take(sub1.events), {
+          status: "ready",
+          text: "Recovered transcript",
+        });
+        yield* Fiber.join(sub1.fiber);
+
+        // Second recording appended on edit: scoped request targets only the second recording.
+        const secondWav = encodeSpeechWav({ s16le: new Uint8Array(960) });
+        const secondId = yield* harness.addRecording(
+          threadId,
+          messageId,
+          secondWav,
+          "recording-1797361807002.wav",
+          true,
+        );
+        const sub2 = yield* harness.subscribeToQueue(secondId);
+        assert.deepStrictEqual(sub2.initial, { status: "none" });
+
+        // A stale late caption referencing a replaced recording name/size is ignored.
+        yield* harness.captions.transcribeMessage({
+          threadId,
+          messageId,
+          attachmentName: "recording-1797361807999.wav",
+          attachmentSizeBytes: secondWav.byteLength,
+          text: "Wrong recording caption",
+        });
+        // Matching name + sizeBytes writes directly to the targeted second recording even with two attachments.
+        yield* harness.captions.transcribeMessage({
+          threadId,
+          messageId,
+          attachmentName: "recording-1797361807002.wav",
+          attachmentSizeBytes: secondWav.byteLength,
+          text: "Second recording caption",
+        });
+        assert.deepStrictEqual(yield* Queue.take(sub2.events), {
+          status: "ready",
+          text: "Second recording caption",
+        });
+        yield* Fiber.join(sub2.fiber);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
 );

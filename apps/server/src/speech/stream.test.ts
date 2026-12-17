@@ -260,3 +260,51 @@ it.effect("releases the stream when the engine never answers a frame", () =>
     expect(yield* Deferred.isDone(released)).toBe(true);
   }),
 );
+
+it.effect("releases a background stream immediately when preempted", () =>
+  Effect.gen(function* () {
+    const released = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<() => void>();
+    let pulls = 0;
+    const socket = Socket.make({
+      reader: Effect.succeed({
+        pull: Effect.suspend(() =>
+          pulls++ === 0
+            ? Effect.succeed([
+                JSON.stringify({
+                  type: "start",
+                  options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                  audioEncoding: "pcm16",
+                  partialText: false,
+                  background: true,
+                }),
+              ] as const)
+            : Effect.never,
+        ),
+        upgrade: () => Effect.void,
+      }),
+      writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
+    });
+    const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
+    yield* runSpeechSocket(socket, {
+      startStream: (_options, wire) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            expect(wire).toMatchObject({
+              audioEncoding: "pcm16",
+              partialText: false,
+              background: true,
+            });
+            return stream;
+          }).pipe(Effect.tap(() => Deferred.succeed(started, wire?.onPreempt ?? (() => {})))),
+          () => Deferred.succeed(released, undefined),
+        ),
+    }).pipe(Effect.scoped, Effect.forkChild);
+
+    const preempt = yield* Deferred.await(started);
+    expect(yield* Deferred.isDone(released)).toBe(false);
+    preempt();
+    yield* Deferred.await(released);
+    expect(yield* Deferred.isDone(released)).toBe(true);
+  }),
+);

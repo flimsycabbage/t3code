@@ -1,7 +1,7 @@
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  VOICE_CAPTION_MAX_BYTES,
+  truncateVoiceCaptionText,
   VoiceCaptionError,
   type ChatAttachmentId,
   type TranscribeVoiceAttachmentInput,
@@ -61,14 +61,7 @@ function recorderPcm(bytes: Uint8Array) {
   return bytes.subarray(44);
 }
 
-function captionText(raw: string) {
-  const text = raw.trim();
-  if (text === "no-speech") return "";
-  if (Buffer.byteLength(text) <= VOICE_CAPTION_MAX_BYTES) return text;
-  const bytes = new Uint8Array(VOICE_CAPTION_MAX_BYTES);
-  const { read } = new TextEncoder().encodeInto(text, bytes);
-  return text.slice(0, read).trimEnd();
-}
+const MAX_TRANSIENT_FAILED_ENTRIES = 256;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -76,15 +69,38 @@ const make = Effect.gen(function* () {
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const speech = yield* SpeechService.SpeechService;
-  const jobs = yield* Queue.unbounded<string>();
+  const jobs = yield* Queue.unbounded<{ readonly id: string; readonly jobId: number }>();
   const transient = new Map<string, "running" | "failed">();
+  const activeJobs = new Map<string, number>();
+  let nextJobId = 0;
   const listeners = new Map<string, Set<Queue.Enqueue<VoiceCaptionState, Cause.Done>>>();
   // Serialize snapshots with state changes and reclamation, never with inference.
   const locked = (yield* Semaphore.make(1)).withPermits(1);
 
+  const pruneFailedEntries = () => {
+    let failedCount = 0;
+    for (const status of transient.values()) {
+      if (status === "failed") failedCount += 1;
+    }
+    if (failedCount <= MAX_TRANSIENT_FAILED_ENTRIES) return;
+    for (const [key, status] of transient) {
+      if (status === "failed" && !listeners.has(key)) {
+        transient.delete(key);
+        failedCount -= 1;
+        if (failedCount <= MAX_TRANSIENT_FAILED_ENTRIES) return;
+      }
+    }
+  };
+
   const publish = (id: string, state: VoiceCaptionState) => {
-    if (state.status === "running" || state.status === "failed") transient.set(id, state.status);
-    else transient.delete(id);
+    if (state.status === "running" || state.status === "failed") {
+      // Refresh insertion order so failed eviction drops the oldest failures first.
+      transient.delete(id);
+      transient.set(id, state.status);
+      if (state.status === "failed") pruneFailedEntries();
+    } else {
+      transient.delete(id);
+    }
     const subscribers = listeners.get(id);
     if (!subscribers) return;
     for (const queue of subscribers) {
@@ -122,7 +138,9 @@ const make = Effect.gen(function* () {
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               subscribers.delete(queue);
-              if (!subscribers.size) listeners.delete(id);
+              if (subscribers.size === 0 && listeners.get(id) === subscribers) {
+                listeners.delete(id);
+              }
             }),
           );
         }),
@@ -133,10 +151,12 @@ const make = Effect.gen(function* () {
     yield* sql`DELETE FROM attachment_voice_captions WHERE attachment_id = ${id}`.pipe(
       Effect.mapError((cause) => new VoiceCaptionError({ operation: "reclaim", cause })),
     );
+    activeJobs.delete(id);
     publish(id, { status: "none" });
   }, locked);
 
-  const recognize = Effect.fn("VoiceCaptions.recognize")(function* (id: string) {
+  const recognize = Effect.fn("VoiceCaptions.recognize")(function* (id: string, jobId: number) {
+    if (activeJobs.get(id) !== jobId) return "";
     const path = resolveAttachmentPathById({ attachmentsDir, attachmentId: id });
     if (!path || (yield* fs.stat(path)).size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
       return yield* new SpeechService.SpeechInvalidAudioError({
@@ -151,48 +171,63 @@ const make = Effect.gen(function* () {
         byteLength: wav.length,
         message: "Invalid recording format.",
       });
-    return yield* speech
-      .transcribe(
-        pcm,
-        { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechRemoveFillerWords: false },
-        "pcm16",
-      )
-      .pipe(
-        Effect.retry({
-          while: (error) => error._tag === "SpeechBusyError",
-          times: 30,
-          schedule: Schedule.exponential("200 millis").pipe(
-            Schedule.modifyDelay(({ duration }) =>
-              Effect.succeed(Duration.min(duration, Duration.seconds(2))),
-            ),
+    return yield* Effect.suspend(() =>
+      // Re-check ownership before every attempt so jobs superseded during backoff skip inference.
+      activeJobs.get(id) !== jobId
+        ? Effect.succeed("")
+        : speech.transcribe(
+            pcm,
+            { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechRemoveFillerWords: false },
+            "pcm16",
+            true,
           ),
-        }),
-        Effect.map(captionText),
-      );
+    ).pipe(
+      Effect.retry({
+        while: (error) => error._tag === "SpeechBusyError" && activeJobs.get(id) === jobId,
+        times: 150,
+        schedule: Schedule.exponential("200 millis").pipe(
+          Schedule.modifyDelay(({ duration }) =>
+            Effect.succeed(Duration.min(duration, Duration.seconds(2))),
+          ),
+        ),
+      }),
+      Effect.map(truncateVoiceCaptionText),
+    );
   });
 
-  const finish = Effect.fn("VoiceCaptions.finish")(function* (id: string, text: string) {
-    // Deletion may reclaim the file while its samples are being recognized.
-    if (transient.get(id) !== "running") return;
-    if (!text) return publish(id, { status: "none" });
+  const finish = Effect.fn("VoiceCaptions.finish")(function* (
+    id: string,
+    jobId: number,
+    text: string,
+  ) {
+    // Deletion or a client-provided caption may supersede this job while recognition ran.
+    if (activeJobs.get(id) !== jobId) return;
+    if (!text) {
+      activeJobs.delete(id);
+      return publish(id, { status: "none" });
+    }
     yield* sql`INSERT OR IGNORE INTO attachment_voice_captions (attachment_id, text, created_at)
       VALUES (${id}, ${text}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
+    activeJobs.delete(id);
     publish(id, { status: "ready", text });
   }, locked);
 
   const processRecording = Effect.fn("VoiceCaptions.processRecording")(
-    function* (id: string) {
-      if (transient.get(id) !== "running") return;
-      yield* finish(id, yield* recognize(id));
+    function* (job: { readonly id: string; readonly jobId: number }) {
+      if (activeJobs.get(job.id) !== job.jobId) return;
+      yield* finish(job.id, job.jobId, yield* recognize(job.id, job.jobId));
     },
-    (effect, id) =>
+    (effect, job) =>
       effect.pipe(
         Effect.catchCauseIf(
           (cause) => !Cause.hasInterruptsOnly(cause),
           () =>
             locked(
               Effect.sync(() => {
-                if (transient.get(id) === "running") publish(id, { status: "failed" });
+                if (activeJobs.get(job.id) === job.jobId) {
+                  activeJobs.delete(job.id);
+                  publish(job.id, { status: "failed" });
+                }
               }),
             ),
         ),
@@ -203,9 +238,20 @@ const make = Effect.gen(function* () {
   const enqueue = Effect.fn("VoiceCaptions.enqueue")(function* (id: string, available: boolean) {
     const state = yield* current(id);
     if (state.status === "running" || state.status === "ready") return;
+    const path = resolveAttachmentPathById({ attachmentsDir, attachmentId: id });
+    if (
+      !path ||
+      !(yield* fs
+        .exists(path)
+        .pipe(Effect.mapError((cause) => new VoiceCaptionError({ operation: "request", cause }))))
+    ) {
+      return;
+    }
     if (!available) return publish(id, { status: "failed" });
+    const jobId = ++nextJobId;
+    activeJobs.set(id, jobId);
     publish(id, { status: "running" });
-    Queue.offerUnsafe(jobs, id);
+    Queue.offerUnsafe(jobs, { id, jobId });
   }, locked);
 
   const saveProvided = Effect.fn("VoiceCaptions.saveProvided")(function* (
@@ -227,6 +273,7 @@ const make = Effect.gen(function* () {
       VALUES (${id}, ${text}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`.pipe(
       Effect.mapError((cause) => new VoiceCaptionError({ operation: "request", cause })),
     );
+    activeJobs.delete(id);
     publish(id, { status: "ready", text });
   }, locked);
 
@@ -242,10 +289,12 @@ const make = Effect.gen(function* () {
       (file) =>
         file.type === "file" &&
         (input.attachmentId === undefined || file.id === input.attachmentId) &&
+        (input.attachmentName === undefined || file.name === input.attachmentName) &&
+        (input.attachmentSizeBytes === undefined || file.sizeBytes === input.attachmentSizeBytes) &&
         voiceMessageDuration(file) !== null,
     );
     if (!recordings.length) return;
-    const provided = input.text === undefined ? "" : captionText(input.text);
+    const provided = input.text === undefined ? "" : truncateVoiceCaptionText(input.text);
     if (provided && recordings.length === 1) {
       yield* saveProvided(recordings[0]!.id, provided);
       return;

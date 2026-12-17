@@ -6,6 +6,7 @@ import { AppState, I18nManager, type GestureResponderEvent } from "react-native"
 import {
   computeSlideCancelDistance,
   HOLD_TO_SEND_MIN_PRESS_MS,
+  HOLD_TO_SEND_MIN_RECORDING_MS,
   nextSlideCancelArmed,
   resolveHoldToSendRelease,
 } from "./holdToSend";
@@ -67,7 +68,18 @@ export function useHoldToSendGesture(input: {
     if (!capturing) return resetGesture();
     const current = hold.current;
     if (state.phase !== "recording" || !current || current.recordingStartedAt !== null) return;
-    current.recordingStartedAt = Date.now();
+    const now = Date.now();
+    current.recordingStartedAt = now;
+    const hintDelayMs = Math.max(
+      HOLD_TO_SEND_MIN_RECORDING_MS,
+      HOLD_TO_SEND_MIN_PRESS_MS - (now - current.pressStartedAt),
+    );
+    clearTimeout(current.hintTimer);
+    current.hintTimer = setTimeout(() => {
+      if (hold.current !== current) return;
+      current.hintTimer = undefined;
+      setHint(current.cancelArmed ? "cancel" : "slide");
+    }, hintDelayMs);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   }, [capturing, state.phase]);
 
@@ -98,12 +110,7 @@ export function useHoldToSendGesture(input: {
         recordingStartedAt: null,
         cancelArmed: false,
         unsubscribe: () => subscription.remove(),
-        hintTimer: setTimeout(() => {
-          const current = hold.current;
-          if (!current) return;
-          current.hintTimer = undefined;
-          setHint(current.cancelArmed ? "cancel" : "slide");
-        }, HOLD_TO_SEND_MIN_PRESS_MS),
+        hintTimer: undefined,
       };
       input.onStart();
       return true;
@@ -121,7 +128,11 @@ export function useHoldToSendGesture(input: {
       const armed = nextSlideCancelArmed(current.cancelArmed, distance);
       if (armed === current.cancelArmed) return;
       current.cancelArmed = armed;
-      if (current.hintTimer === undefined) setHint(armed ? "cancel" : "slide");
+      if (armed) setHint("cancel");
+      else
+        setHint(
+          current.recordingStartedAt !== null && current.hintTimer === undefined ? "slide" : null,
+        );
       void Haptics.selectionAsync();
     },
     onTouchCancel: ({ nativeEvent }) => {
@@ -135,17 +146,20 @@ export function useHoldToSendGesture(input: {
     },
     onTouchEnd: ({ nativeEvent }) => {
       const current = hold.current;
-      if (
-        !current ||
-        !nativeEvent.changedTouches.some((item) => item.identifier === current.touchId)
-      ) {
-        return;
-      }
+      if (!current) return;
+      const point = nativeEvent.changedTouches.find((item) => item.identifier === current.touchId);
+      if (!point) return;
+      const finalDistance = computeSlideCancelDistance(
+        current.startPageX,
+        point.pageX,
+        I18nManager.isRTL,
+      );
+      const cancelArmed = nextSlideCancelArmed(current.cancelArmed, finalDistance);
       clearHold();
       if (current.ownerKey !== ownerKey || !capturing) return;
       const now = Date.now();
       const action = resolveHoldToSendRelease({
-        cancelArmed: current.cancelArmed,
+        cancelArmed,
         pressDurationMs: now - current.pressStartedAt,
         recordingDurationMs:
           current.recordingStartedAt === null ? null : now - current.recordingStartedAt,

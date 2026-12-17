@@ -8,6 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as PlatformError from "effect/PlatformError";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -44,7 +45,9 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     finish: vi.fn<LoadedNativeModel["finish"]>(async () => "hello"),
     reset: vi.fn<LoadedNativeModel["reset"]>(async () => {}),
     dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+    isAlive: vi.fn<LoadedNativeModel["isAlive"]>(() => true),
     transcribe: vi.fn<LoadedNativeModel["transcribe"]>(async () => ({ text: "hello" })),
+    transcribePcm16: vi.fn<LoadedNativeModel["transcribePcm16"]>(async () => ({ text: "hello" })),
   };
   const loadNative = vi.fn<typeof loadNativeSpeechModel>(
     async (_path, _signal, _moduleUrl, acceleration = "auto") => {
@@ -764,3 +767,81 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
     expect(cpu.dispose).toHaveBeenCalledOnce();
   }).pipe(Effect.provide(layer));
 });
+
+it.effect(
+  "keeps a cold-loaded worker alive when foreground preempts a background stream and preempts background batch work",
+  () => {
+    const { native, loadNative, layer } = makeHarness();
+    return Effect.gen(function* () {
+      let alive = true;
+      loadNative.mockImplementationOnce(async (_path, signal) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            alive = false;
+          },
+          { once: true },
+        );
+        return {
+          ...native,
+          isAlive: () => alive,
+          begin: vi.fn<LoadedNativeModel["begin"]>(async () => {
+            if (!alive) throw new Error("Speech process stopped.");
+          }),
+          feed: vi.fn<LoadedNativeModel["feed"]>(async () => {
+            if (!alive) throw new Error("Speech process stopped.");
+            return { revision: 1, text: null };
+          }),
+          finish: vi.fn<LoadedNativeModel["finish"]>(async () => {
+            if (!alive) throw new Error("Speech process stopped.");
+            return "background";
+          }),
+        };
+      });
+      const speech = yield* SpeechService.SpeechService;
+      const scope = yield* Scope.make();
+      const closeRequested = yield* Deferred.make<void>();
+      const bg = yield* speech
+        .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+          audioEncoding: "pcm16",
+          partialText: false,
+          background: true,
+          onPreempt: () => {
+            Deferred.doneUnsafe(closeRequested, Exit.void);
+          },
+        })
+        .pipe(Effect.provideService(Scope.Scope, scope));
+      expect(yield* bg.finish).toBe("background");
+      // Foreground arrives before the finished background scope finishes closing.
+      const fgFiber = yield* speech
+        .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+        .pipe(Effect.scoped, Effect.forkChild);
+      yield* Deferred.await(closeRequested);
+      yield* Scope.close(scope, Exit.void);
+      expect(alive).toBe(true);
+      expect(Exit.isSuccess(yield* Fiber.await(fgFiber))).toBe(true);
+
+      // Background batch captions yield immediately with SpeechBusyError when foreground starts.
+      const batchStarted = Promise.withResolvers<void>();
+      const batchBlocked = Promise.withResolvers<void>();
+      native.transcribePcm16.mockImplementationOnce(async () => {
+        batchStarted.resolve();
+        await batchBlocked.promise;
+        return { text: "late" };
+      });
+      native.dispose.mockImplementationOnce(async () => {
+        batchBlocked.reject(new Error("Speech process stopped."));
+      });
+      const pcm16 = new Uint8Array(new Int16Array([1000, -1000]).buffer);
+      const batchFiber = yield* speech
+        .transcribe(pcm16, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "pcm16", true)
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Effect.promise(() => batchStarted.promise);
+      yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS).pipe(Effect.scoped);
+      const batchResult = yield* Fiber.join(batchFiber);
+      expect(Result.isFailure(batchResult) && batchResult.failure).toMatchObject({
+        _tag: "SpeechBusyError",
+      });
+    }).pipe(Effect.provide(layer));
+  },
+);

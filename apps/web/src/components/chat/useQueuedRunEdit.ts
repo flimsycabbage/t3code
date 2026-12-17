@@ -33,6 +33,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { Atom } from "effect/reactivity";
+import { transcribeSentRecordings } from "../../state/attachments";
 import type { RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
@@ -217,7 +218,18 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
+    if (result._tag === "Failure") {
+      return m(msg("Could not save the edited queued message."));
+    }
+    const newlyUploaded = uploads.slice(editing.existingAttachments.length);
+    if (newlyUploaded.length > 0) {
+      transcribeSentRecordings(
+        environmentId,
+        { threadId: editing.threadId, messageId: editing.messageId },
+        newlyUploaded,
+      );
+    }
+    return null;
   } catch (error) {
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }

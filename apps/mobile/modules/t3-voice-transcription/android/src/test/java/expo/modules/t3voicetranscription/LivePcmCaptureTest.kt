@@ -44,11 +44,13 @@ class LivePcmCaptureTest {
     val first = CompletableDeferred<Unit>()
     val writing = CompletableDeferred<Unit>()
     val ended = CompletableDeferred<Unit>()
+    var writes = 0
     var unread = false
 
     override suspend fun write(buffer: ByteArray, count: Int) {
       writing.complete(Unit)
       gate?.await()
+      writes += 1
       bytes.write(buffer, 0, count)
       first.complete(Unit)
     }
@@ -190,25 +192,27 @@ class LivePcmCaptureTest {
     }
   }
 
-  @Test fun unpacedStreamingDrainsTailBeforeStopReturnsAndIgnoresOutputErrors() = runTest {
+  @Test fun unpacedStreamingCoalescesAndDrainsTailBeforeStopReturns() = runTest {
     val source = Source()
     val output = Output()
     val file = File.createTempFile("live-capture-stream-test-", ".pcm")
-    val first = ByteArray(3200) { (it % 251).toByte() }
+    val first = ByteArray(STREAM_COALESCE_BYTES) { (it % 251).toByte() }
     val tail = byteArrayOf(7, 8, 9, 10)
     val capture = LivePcmCapture(source, file, output, testScheduler.timeSource, paceOutput = false)
     try {
       capture.start(this, 300.0) {}
-      source.chunks.send(first)
+      for (offset in 0 until first.size step 3200) {
+        source.chunks.send(first.copyOfRange(offset, offset + 3200))
+      }
       output.first.await()
-      source.reading.receive()
-      source.reading.receive()
+      repeat(5) { source.reading.receive() }
 
       val stopped = async(start = CoroutineStart.UNDISPATCHED) { capture.stop() }
       source.chunks.send(tail)
       stopped.await()
 
       assertTrue(output.ended.isCompleted)
+      assertEquals(2, output.writes)
       assertArrayEquals(first + tail, output.bytes.toByteArray())
       assertArrayEquals(first + tail, file.readBytes())
     } finally {

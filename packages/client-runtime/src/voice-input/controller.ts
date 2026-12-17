@@ -366,7 +366,9 @@ export class VoiceInputController {
   private recordingUri: string | null = null;
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
+  private audioSessionRelease: Promise<void> | null = null;
   private finishing = false;
+  private recorderNeedsStop = false;
   private retryRecording: {
     uri: string;
     ownerKey: string;
@@ -459,9 +461,12 @@ export class VoiceInputController {
       }
       if (!this.isCurrent(operationToken)) return;
 
+      if (this.audioSessionRelease) await this.audioSessionRelease;
+      if (!this.isCurrent(operationToken)) return;
       await this.dependencies.configureRecording();
       this.recordingConfigured = true;
       if (!this.isCurrent(operationToken)) return;
+      this.recorderNeedsStop = true;
       await this.dependencies.recorder.prepareToRecordAsync(abortController.signal);
       if (!this.isCurrent(operationToken)) return;
       if (this.dependencies.canStart?.() === false) return this.cancel();
@@ -624,7 +629,13 @@ export class VoiceInputController {
 
     try {
       if (!alreadyStopped) await this.dependencies.recorder.stop();
-      await this.releaseAudioSession();
+      this.recorderNeedsStop = false;
+      if (this.recordingHandler) {
+        // Overlap audio-session teardown with raw-audio attachment/send; releaseResources awaits it.
+        void this.releaseAudioSession();
+      } else {
+        await this.releaseAudioSession();
+      }
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
@@ -772,16 +783,21 @@ export class VoiceInputController {
     try {
       this.rememberRecordingUri(this.dependencies.recorder.uri);
     } catch {}
-    if (this.recordingConfigured) {
+    if (this.recorderNeedsStop) {
       try {
         await this.dependencies.recorder.stop();
       } catch {}
+      this.recorderNeedsStop = false;
     }
     await this.liveTranscription;
     this.liveTranscription = null;
     this.recordingUri = null;
     this.deleteOwnedRecordings();
+    const overlapped = this.audioSessionRelease !== null;
     await this.releaseAudioSession();
+    if (overlapped && this.recordingConfigured) {
+      await this.releaseAudioSession();
+    }
     releaseSession(this.sessionToken);
     this.sessionToken = null;
     this.capturedDraft = null;
@@ -807,12 +823,21 @@ export class VoiceInputController {
     if (uri) this.ownedRecordingUris.add(uri);
   }
 
-  private async releaseAudioSession(): Promise<void> {
-    if (!this.recordingConfigured) return;
-    try {
-      await this.dependencies.releaseRecording();
-      this.recordingConfigured = false;
-    } catch {}
+  private releaseAudioSession(): Promise<void> {
+    if (this.audioSessionRelease) return this.audioSessionRelease;
+    if (!this.recordingConfigured) return Promise.resolve();
+    let released: Promise<void> | null = null;
+    const clear = () => {
+      if (this.audioSessionRelease === released) this.audioSessionRelease = null;
+    };
+    released = (async () => {
+      try {
+        await this.dependencies.releaseRecording();
+        this.recordingConfigured = false;
+      } catch {}
+    })().then(clear, clear);
+    this.audioSessionRelease = released;
+    return released;
   }
 
   private invalidateOperation(): void {

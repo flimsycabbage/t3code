@@ -423,6 +423,8 @@ export const SpeechStreamCommand = Schema.Union([
     ),
     /** False acknowledges each chunk with `text: null`, for clients that show no live text. */
     partialText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+    /** True lets explicit foreground dictation preempt this background caption stream. */
+    background: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   }),
   Schema.Struct({ type: Schema.Literal("finish") }),
 ]);

@@ -7,6 +7,9 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.modules.ModuleDefinitionBuilder
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -114,6 +117,85 @@ class T3VoiceTranscriptionModule : Module() {
         withRecordedPcm(context, uri) { pcm -> pcm.readBytes() }
       }
     }
+
+    AsyncFunction("encodeRecordingToWavFile") {
+        sourceUri: String,
+        destinationUri: String,
+        maxBytes: Int,
+        promise: Promise
+      ->
+      val context = appContext.reactContext
+      if (context == null) {
+        promise.reject("transcription-failed", "React context is unavailable.", null)
+        return@AsyncFunction
+      }
+      scope.launch(Dispatchers.IO) {
+        val outcome = runCatching {
+          val parsedSource = android.net.Uri.parse(sourceUri)
+          val parsedDestination = android.net.Uri.parse(destinationUri)
+          require(parsedSource.scheme == "file" && parsedDestination.scheme == "file") {
+            "Expected local file URIs."
+          }
+          val destinationPath = requireNotNull(parsedDestination.path) {
+            "Expected a destination path."
+          }
+          withRecordedPcm(context, sourceUri) { pcm ->
+            val pcmBytes = pcm.length()
+            requireCompleteAudio(pcmBytes > 0 && pcmBytes % 2 == 0L) {
+              "The recording did not contain complete audio samples."
+            }
+            val totalBytes = pcmBytes + 44L
+            if (totalBytes > maxBytes.toLong()) {
+              throw VoiceTranscriptionException(
+                "audio-too-large",
+                "Recording exceeds maximum upload size."
+              )
+            }
+            val destination = File(destinationPath)
+            destination.parentFile?.mkdirs()
+            val temp = File(destination.parentFile, "${destination.name}.tmp")
+            var copyingToDestination = false
+            try {
+              val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray(Charsets.US_ASCII))
+                putInt((36L + pcmBytes).toInt())
+                put("WAVEfmt ".toByteArray(Charsets.US_ASCII))
+                putInt(16)
+                putShort(1)
+                putShort(1)
+                putInt(16000)
+                putInt(32000)
+                putShort(2)
+                putShort(16)
+                put("data".toByteArray(Charsets.US_ASCII))
+                putInt(pcmBytes.toInt())
+              }.array()
+              temp.outputStream().use { out ->
+                out.write(header)
+                pcm.inputStream().use { input -> input.copyTo(out, 65536) }
+              }
+              if (!temp.renameTo(destination)) {
+                copyingToDestination = true
+                temp.copyTo(destination, overwrite = true)
+                temp.delete()
+              }
+            } catch (error: Throwable) {
+              temp.delete()
+              if (copyingToDestination) destination.delete()
+              throw error
+            }
+            totalBytes.toInt()
+          }
+        }
+        outcome.fold(
+          onSuccess = { promise.resolve(it) },
+          onFailure = { error ->
+            val code = voiceTranscriptionErrorCode(error, "transcription-failed")
+            promise.reject(code, error.message, error)
+          }
+        )
+      }
+    }
   }
 
   private fun ModuleDefinitionBuilder.defineLiveRecorder() {
@@ -126,10 +208,13 @@ class T3VoiceTranscriptionModule : Module() {
       }
       Property("uri") { recorder -> recorder.uri }
       AsyncFunction("prepareToRecordAsync") Coroutine { recorder: LiveVoiceRecorder ->
-        withContext(Dispatchers.IO) { recorder.prepare(streamPcm = false) }
+        withContext(Dispatchers.IO) { recorder.prepare(streamPcm = false, recordPcmOnly = false) }
       }
       AsyncFunction("prepareToStreamPcmAsync") Coroutine { recorder: LiveVoiceRecorder ->
-        withContext(Dispatchers.IO) { recorder.prepare(streamPcm = true) }
+        withContext(Dispatchers.IO) { recorder.prepare(streamPcm = true, recordPcmOnly = false) }
+      }
+      AsyncFunction("prepareToRecordPcmAsync") Coroutine { recorder: LiveVoiceRecorder ->
+        withContext(Dispatchers.IO) { recorder.prepare(streamPcm = false, recordPcmOnly = true) }
       }
       Function("record") { recorder: LiveVoiceRecorder -> recorder.record() }
       AsyncFunction("stop") Coroutine { recorder: LiveVoiceRecorder -> recorder.stop() }

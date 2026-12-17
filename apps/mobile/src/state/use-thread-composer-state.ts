@@ -1,5 +1,6 @@
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { voiceCaptionsEnabledAtom } from "../features/voice-input/VoiceInputProvider";
+import { requestVoiceCaptionsForMessage } from "./threadOutboxDelivery";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -657,6 +658,14 @@ export function useThreadComposerState(input: {
     }
     // False when the edit was cancelled or begun again meanwhile; its draft is the newer edit's.
     if (finishSave(true)) {
+      if (appAtomRegistry.get(voiceCaptionsEnabledAtom) && draft.attachments.length > 0) {
+        requestVoiceCaptionsForMessage({
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+          messageId: edit.messageId,
+          attachments: draft.attachments.filter((attachment) => attachment.type === "file"),
+        });
+      }
       clearComposerDraft(draftKey, {
         deferAttachmentCleanup: true,
       });

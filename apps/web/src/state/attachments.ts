@@ -1,7 +1,6 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   type EnvironmentId,
   type TranscribeVoiceAttachmentInput,
 } from "@t3tools/contracts";
@@ -19,6 +18,7 @@ export const attachmentEnvironment = createAttachmentEnvironmentAtoms(connection
 export function requestVoiceCaption(
   environmentId: EnvironmentId,
   input: TranscribeVoiceAttachmentInput,
+  attempt = 0,
 ) {
   if (
     !appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
@@ -31,30 +31,25 @@ export function requestVoiceCaption(
     attachmentEnvironment.transcribeVoiceAttachment,
     { environmentId, input },
     { reportFailure: false, reportDefect: false },
-  );
+  ).then((result) => {
+    if (result._tag === "Failure" && attempt === 0) {
+      setTimeout(() => requestVoiceCaption(environmentId, input, 1), 2_000);
+    }
+  });
 }
 
 export function transcribeSentRecordings(
   environmentId: EnvironmentId,
   input: TranscribeVoiceAttachmentInput,
-  attachments: ReadonlyArray<
-    Parameters<typeof voiceMessageDuration>[0] & { readonly id?: string | undefined }
-  >,
+  attachments: ReadonlyArray<Parameters<typeof voiceMessageDuration>[0]>,
 ) {
-  const voiceRecordings = attachments.filter((file) => voiceMessageDuration(file) !== null);
-  if (voiceRecordings.length === 0 || !shouldTranscribeRecordings()) return;
-  requestVoiceCaption(environmentId, input);
-  if (
-    !appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .voiceCaptions ||
-    !readEnvironmentScope(environmentId, AuthOrchestrationReadScope)
-  )
-    return;
-  for (const file of voiceRecordings) {
-    if (file.id) {
-      appAtomRegistry.get(
-        attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId: file.id } }),
-      );
-    }
+  const voiceAttachments = attachments.filter((file) => voiceMessageDuration(file) !== null);
+  if (voiceAttachments.length === 0 || !shouldTranscribeRecordings()) return;
+  for (const file of voiceAttachments) {
+    requestVoiceCaption(environmentId, {
+      ...input,
+      attachmentName: file.name,
+      attachmentSizeBytes: file.sizeBytes,
+    });
   }
 }

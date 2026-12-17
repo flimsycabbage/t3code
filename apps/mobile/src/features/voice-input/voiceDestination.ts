@@ -91,6 +91,11 @@ export function pendingCloudVoiceChoice(
 
 const native = requireOptionalNativeModule<{
   decodeRecording?: (uri: string) => Promise<Uint8Array>;
+  encodeRecordingToWavFile?: (
+    sourceUri: string,
+    destinationUri: string,
+    maxBytes: number,
+  ) => Promise<number>;
 }>("T3VoiceTranscription");
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
 
@@ -101,6 +106,19 @@ export function decodeRecording(uri: string) {
       ...translatableMessage(msg("Update T3 Code to transcribe on an environment.")),
     });
   return native.decodeRecording(uri);
+}
+
+export const hasNativeWavFileEncoder = typeof native?.encodeRecordingToWavFile === "function";
+
+/** Writes a canonical 16 kHz PCM16 WAV file natively without copying audio across JS; null if unsupported. */
+export function encodeRecordingToWavFile(
+  sourceUri: string,
+  destinationUri: string,
+  maxBytes: number,
+): Promise<number> | null {
+  return hasNativeWavFileEncoder
+    ? native!.encodeRecordingToWavFile!(sourceUri, destinationUri, maxBytes)
+    : null;
 }
 
 const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>

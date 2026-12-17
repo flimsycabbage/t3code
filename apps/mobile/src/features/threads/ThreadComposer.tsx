@@ -490,6 +490,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       acceptsAudio && rawAudioEnabled
         ? (uri, { signal }) =>
             attachVoiceRecording({
+              environmentId: props.environmentId,
               draftKey: composerDraftKey,
               uri,
               signal,

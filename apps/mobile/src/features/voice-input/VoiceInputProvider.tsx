@@ -28,6 +28,7 @@ import {
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import {
   cancelActiveLiveVoiceCaption,
+  canStreamVoiceCaptions,
   feedActiveLiveVoiceCaption,
   startActiveLiveVoiceCaption,
 } from "./liveVoiceCaption";
@@ -161,7 +162,7 @@ export const voiceInputAtom = Atom.make((get) => {
           : "local",
     create: (destination) =>
       destination === "local" || destination === "raw-audio"
-        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
+        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS, destination)
         : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     onStatus: (status: RecordingStatus) => {
       session.controller.handleRecorderStatus({
@@ -172,8 +173,16 @@ export const voiceInputAtom = Atom.make((get) => {
       });
     },
     onPcmChunk: ({ uri, pcm }) => feedActiveLiveVoiceCaption(uri, pcm),
-    onRecord: (uri, destination) => {
-      if (destination !== "raw-audio" || !uri || !registry.get(voiceCaptionsEnabledAtom)) return;
+    shouldStreamPcm: () => {
+      if (!registry.get(voiceCaptionsEnabledAtom)) return false;
+      const environmentId = session.captionEnvironmentId;
+      if (!environmentId) return false;
+      const prepared = registry.get(voiceConnectionAtom(environmentId));
+      return prepared !== null && canStreamVoiceCaptions(environmentId, prepared);
+    },
+    onRecord: (uri, destination, streamingPcm) => {
+      if (!streamingPcm || destination !== "raw-audio" || !uri) return;
+      if (!registry.get(voiceCaptionsEnabledAtom)) return;
       const environmentId = session.captionEnvironmentId;
       if (!environmentId) return;
       const prepared = registry.get(voiceConnectionAtom(environmentId));

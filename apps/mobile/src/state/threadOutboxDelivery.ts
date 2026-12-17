@@ -2,7 +2,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   awaitLocalVoiceCaption,
-  readLocalVoiceCaptionText,
+  readLocalVoiceCaptionOutcome,
 } from "../features/voice-input/localVoiceCaptions";
 import { attachmentEnvironment } from "./attachments";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -30,7 +30,9 @@ import {
   DEFAULT_RUNTIME_MODE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  truncateVoiceCaptionText,
   type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -417,49 +419,97 @@ const forgetCloudQueuedMessage = (queuedMessage: QueuedThreadMessage) =>
     ),
   );
 
+export function requestVoiceCaptionsForMessage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly attachments: ReadonlyArray<Parameters<typeof voiceMessageDuration>[0]>;
+}): void {
+  const { environmentId, threadId, messageId, attachments } = input;
+  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
+    ?.environment.capabilities;
+  if (!capabilities?.voiceCaptions) return;
+  const voiceAttachments = attachments.filter(
+    (attachment) => voiceMessageDuration(attachment) !== null,
+  );
+  if (voiceAttachments.length === 0) return;
+
+  const dispatchCaption = (
+    attachment: Parameters<typeof voiceMessageDuration>[0],
+    rawText?: string,
+    attempt = 0,
+  ) => {
+    const text = rawText ? truncateVoiceCaptionText(rawText) : "";
+    void runAtomCommand(
+      appAtomRegistry,
+      attachmentEnvironment.transcribeVoiceAttachment,
+      {
+        environmentId,
+        input: {
+          threadId,
+          messageId,
+          attachmentName: attachment.name,
+          attachmentSizeBytes: attachment.sizeBytes,
+          ...(text ? { text } : {}),
+        },
+      },
+      { reportFailure: false, reportDefect: false },
+    ).then((result) => {
+      if (result._tag === "Failure" && attempt === 0) {
+        setTimeout(() => dispatchCaption(attachment, rawText, 1), 2_000);
+      }
+    });
+  };
+
+  for (const attachment of voiceAttachments) {
+    if (!capabilities.voiceCaptionText) {
+      dispatchCaption(attachment);
+      continue;
+    }
+    const settled = readLocalVoiceCaptionOutcome(
+      environmentId,
+      attachment.name,
+      attachment.sizeBytes,
+    );
+    if (settled) {
+      if (settled.kind === "text") dispatchCaption(attachment, settled.text);
+      else if (settled.kind === "failed") dispatchCaption(attachment);
+      continue;
+    }
+    void awaitLocalVoiceCaption(environmentId, attachment.name, attachment.sizeBytes).then(
+      (outcome) => {
+        if (outcome.kind === "text") {
+          dispatchCaption(attachment, outcome.text);
+          return;
+        }
+        if (outcome.kind === "silence") return;
+        if (outcome.kind === "timeout") {
+          dispatchCaption(attachment);
+          // If the live stream finishes shortly after the timeout, still forward it to short-circuit batch inference.
+          void outcome.pending.then((late) => {
+            if (late.kind === "text") dispatchCaption(attachment, late.text);
+          });
+          return;
+        }
+        dispatchCaption(attachment);
+      },
+    );
+  }
+}
+
 export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDelivery")(function* (
   queuedMessage: QueuedThreadMessage,
   deliveryRevision: number,
   sequence?: number,
 ) {
   const { environmentId, threadId, messageId } = queuedMessage;
-  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
-    ?.environment.capabilities;
-  if (queuedMessage.transcribeVoiceAttachments && capabilities?.voiceCaptions) {
-    const voiceAttachments = queuedMessage.attachments.filter(
-      (attachment) => attachment.type === "file" && voiceMessageDuration(attachment) !== null,
-    );
-    const singleVoiceName =
-      capabilities.voiceCaptionText && voiceAttachments.length === 1
-        ? voiceAttachments[0]?.name
-        : undefined;
-    const dispatchCaption = (text?: string) => {
-      void runAtomCommand(
-        appAtomRegistry,
-        attachmentEnvironment.transcribeVoiceAttachment,
-        {
-          environmentId,
-          input: {
-            threadId,
-            messageId,
-            ...(text ? { text } : {}),
-          },
-        },
-        { reportFailure: false, reportDefect: false },
-      );
-    };
-    if (singleVoiceName) {
-      const ready = readLocalVoiceCaptionText(singleVoiceName);
-      if (ready) {
-        dispatchCaption(ready);
-      } else {
-        void awaitLocalVoiceCaption(singleVoiceName).then((text) =>
-          dispatchCaption(text ?? undefined),
-        );
-      }
-    } else {
-      dispatchCaption();
-    }
+  if (queuedMessage.transcribeVoiceAttachments) {
+    requestVoiceCaptionsForMessage({
+      environmentId,
+      threadId,
+      messageId,
+      attachments: queuedMessage.attachments.filter((attachment) => attachment.type === "file"),
+    });
   }
   clearThreadComposerError(
     scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),

@@ -12226,7 +12226,7 @@
   ],
   "8555dc2bbbcff497": "O ditado neste dispositivo exige Android 12 ou posterior e serviços de fala do Google que suportem seu idioma. A digitação por voz do seu teclado é separada.",
   "f643b88554b29310": "O ditado neste dispositivo exige iOS 26 ou posterior, um dispositivo compatível e um idioma compatível. O ditado do seu teclado é separado.",
-  "d9b05db0cf39f748": "Adiciona uma transcrição abaixo das gravações enviadas deste dispositivo. O computador da conversa faz a transcrição. O agente recebe apenas o áudio.",
+  "72e22d4de27c89e3": "Adiciona uma transcrição abaixo das gravações enviadas deste dispositivo. O computador da conversa faz a transcrição. No Android, o áudio é transmitido durante a gravação e descartado se você cancelar. O agente recebe apenas o áudio.",
   "021b023373fce9de": "Segure o microfone para gravar e solte para enviar. Se o modelo não aceitar áudio, a transcrição será adicionada ao rascunho.",
   "e24e7413a7f190ff": "A entrada de voz usa o primeiro microfone conectado desta lista. Um microfone com fio ou Bluetooth é adicionado pelo nome na primeira vez que você dita com ele conectado; até lá, ele fica em Outros. Deslize para a esquerda em um microfone com nome para esquecê-lo. O Android ainda pode usar outro microfone se o preferido não puder ser roteado.",
   "a8d3f1c412a28aa6": "A entrada de voz usa o primeiro microfone conectado desta lista. Um microfone com fio ou Bluetooth é adicionado pelo nome na primeira vez que você dita com ele conectado; até lá, ele fica em Outros. Deslize para a esquerda em um microfone com nome para esquecê-lo.",

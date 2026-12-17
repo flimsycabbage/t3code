@@ -401,26 +401,32 @@ describe("thread outbox drain delivery cleanup", () => {
     () =>
       Effect.gen(function* () {
         const recordingName = "recording-1797466346345.wav";
-        registerLiveVoiceCaption(recordingName, Promise.resolve("Streamed live caption"));
+        const recordingSizeBytes = 32_044;
+        const message: QueuedThreadMessage = {
+          ...queuedMessage({
+            messageId: "message-voice-caption-text",
+            text: "",
+          }),
+          transcribeVoiceAttachments: true,
+          attachments: [
+            {
+              id: "voice-1",
+              type: "file",
+              name: recordingName,
+              mimeType: "audio/wav",
+              sizeBytes: recordingSizeBytes,
+              fileUri: `file:///documents/t3-composer-attachments/${recordingName}`,
+            },
+          ],
+        };
+        registerLiveVoiceCaption(
+          message.environmentId,
+          recordingName,
+          recordingSizeBytes,
+          Promise.resolve({ kind: "text", text: "Streamed live caption" }),
+        );
         yield* Effect.promise(() => Promise.resolve());
         try {
-          const message: QueuedThreadMessage = {
-            ...queuedMessage({
-              messageId: "message-voice-caption-text",
-              text: "",
-            }),
-            transcribeVoiceAttachments: true,
-            attachments: [
-              {
-                id: "voice-1",
-                type: "file",
-                name: recordingName,
-                mimeType: "audio/wav",
-                sizeBytes: 32_044,
-                fileUri: `file:///documents/t3-composer-attachments/${recordingName}`,
-              },
-            ],
-          };
           appAtomRegistry.set(
             harness.serverConfigs,
             new Map([
@@ -444,11 +450,48 @@ describe("thread outbox drain delivery cleanup", () => {
             input: {
               threadId: message.threadId,
               messageId: message.messageId,
+              attachmentName: recordingName,
+              attachmentSizeBytes: recordingSizeBytes,
               text: "Streamed live caption",
             },
           });
+
+          // Settled silence skips redundant server batch transcription.
+          const silentName = "recording-1797466346999.wav";
+          registerLiveVoiceCaption(
+            message.environmentId,
+            silentName,
+            recordingSizeBytes,
+            Promise.resolve({ kind: "silence" }),
+          );
+          yield* Effect.promise(() => Promise.resolve());
+          harness.transcribeVoiceAttachment.mockClear();
+          const silentMessage: QueuedThreadMessage = {
+            ...queuedMessage({
+              messageId: "message-voice-caption-silence",
+              text: "",
+            }),
+            transcribeVoiceAttachments: true,
+            attachments: [
+              {
+                id: "voice-2",
+                type: "file",
+                name: silentName,
+                mimeType: "audio/wav",
+                sizeBytes: recordingSizeBytes,
+                fileUri: `file:///documents/t3-composer-attachments/${silentName}`,
+              },
+            ],
+          };
+          yield* Effect.promise(() => harness.manager.enqueue(silentMessage));
+          yield* completeQueuedMessageDelivery(
+            silentMessage,
+            harness.manager.revisionOf(silentMessage.messageId),
+          );
+          expect(harness.transcribeVoiceAttachment).not.toHaveBeenCalled();
+          clearLocalVoiceCaption(message.environmentId, silentName, recordingSizeBytes);
         } finally {
-          clearLocalVoiceCaption(recordingName);
+          clearLocalVoiceCaption(message.environmentId, recordingName, recordingSizeBytes);
           appAtomRegistry.set(harness.serverConfigs, new Map());
         }
       }),

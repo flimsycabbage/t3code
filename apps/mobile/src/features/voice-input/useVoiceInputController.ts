@@ -24,11 +24,13 @@ import {
   prewarmVoiceDestination,
   voiceConnectionAtom,
   voicePrewarmConnectionAtom,
+  voiceSpeechStatusAtom,
 } from "./voiceDestination";
 import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const EMPTY_PREWARM_CONNECTION_ATOM = Atom.make<PreparedConnection | null>(null);
+const EMPTY_SPEECH_STATUS_ATOM = Atom.make<unknown>(null);
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
@@ -141,17 +143,20 @@ export function useVoiceInputController(input: {
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
   const captionPrewarmEnabled = useAtomValue(voiceCaptionsEnabledAtom);
   const captionEnvironmentId = input.captionEnvironmentId ?? null;
-  const captionMicVisible =
-    isAvailable &&
-    !isBusy &&
+  const captionActive =
     input.ownerKey !== null &&
     !input.hidden &&
     !!input.recordingHandler &&
     captionPrewarmEnabled &&
     captionEnvironmentId !== null;
+  const captionMicVisible = isAvailable && !isBusy && captionActive;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
+  // Keep speech status warm through recording too so canStreamVoiceCaptions reads cached missing-model state.
+  useAtomValue(
+    captionActive ? voiceSpeechStatusAtom(captionEnvironmentId) : EMPTY_SPEECH_STATUS_ATOM,
+  );
   const captionPrewarmConnection = useAtomValue(
-    captionMicVisible ? voiceConnectionAtom(captionEnvironmentId) : EMPTY_PREWARM_CONNECTION_ATOM,
+    captionActive ? voiceConnectionAtom(captionEnvironmentId) : EMPTY_PREWARM_CONNECTION_ATOM,
   );
   useFocusEffect(
     useCallback(() => {
