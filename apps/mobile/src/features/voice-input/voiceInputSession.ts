@@ -7,6 +7,7 @@ import {
   type VoiceInputPhase,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
@@ -24,6 +25,7 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly recordingHandler?: VoiceRecordingHandler | null;
+  readonly captionEnvironmentId?: EnvironmentId | null;
 };
 
 export type VoiceInputSnapshot = {
@@ -133,6 +135,10 @@ export class VoiceInputSession {
 
   get label(): string | null {
     return this.target?.label ?? null;
+  }
+
+  get captionEnvironmentId(): EnvironmentId | null {
+    return this.target?.captionEnvironmentId ?? null;
   }
 
   openDraft(): void {

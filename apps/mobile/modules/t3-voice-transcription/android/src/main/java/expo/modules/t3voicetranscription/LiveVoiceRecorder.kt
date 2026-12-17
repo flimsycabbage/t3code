@@ -39,10 +39,11 @@ internal class LiveVoiceRecorder(
   val uri: String? get() = capture?.file?.let { Uri.fromFile(it).toString() }
 
   @Suppress("TooGenericExceptionCaught") // Release native handles for every setup failure.
-  fun prepare() {
+  fun prepare(streamPcm: Boolean = false) {
     check(capture?.isRecording != true) { "Another voice recording is active." }
     capture?.abort()
     pipe?.close()
+    pipe = null
     inputCanceled = false
     inferenceStarted = false
     val capacity = maxOf(
@@ -64,9 +65,23 @@ internal class LiveVoiceRecorder(
       .build()
     try {
       check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone could not prepare." }
-      val output = PcmPipe.open()
+      val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
+      val fileUri = Uri.fromFile(file).toString()
+      val mlPipe = if (streamPcm) null else PcmPipe.open()
+      val output: PcmOutput = mlPipe ?: object : PcmOutput {
+        override suspend fun write(buffer: ByteArray, count: Int) {
+          if (count <= 0) return
+          val chunk = if (count == buffer.size) buffer else buffer.copyOf(count)
+          emit("pcmChunk", mapOf("uri" to fileUri, "pcm" to chunk))
+        }
+
+        override fun finish() = Unit
+
+        override fun verifyConsumed() = Unit
+
+        override fun close() = Unit
+      }
       try {
-        val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
         capture = LivePcmCapture(
           object : PcmCaptureSource {
             override val capacityBytes = capacity
@@ -98,12 +113,13 @@ internal class LiveVoiceRecorder(
             }
           },
           file,
-          output
+          output,
+          paceOutput = !streamPcm
         )
         audio = recorder
-        pipe = output
+        pipe = mlPipe
       } catch (error: Throwable) {
-        output.close()
+        mlPipe?.close()
         throw error
       }
     } catch (error: Throwable) {

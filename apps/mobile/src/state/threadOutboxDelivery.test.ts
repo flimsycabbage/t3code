@@ -16,6 +16,20 @@ import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   canOperate: true,
+  transcribeVoiceAttachment: vi.fn((_input: unknown) => Effect.void),
+  serverConfigs: null as unknown as import("effect/reactivity").Atom.Writable<
+    Map<
+      import("@t3tools/contracts").EnvironmentId,
+      {
+        readonly environment: {
+          readonly capabilities: {
+            readonly voiceCaptions?: boolean;
+            readonly voiceCaptionText?: boolean;
+          };
+        };
+      }
+    >
+  >,
   threadLinkMetadata: {} as Record<string, { readonly title: string; readonly projectId: null }>,
   threadState: null as unknown as import("effect/reactivity").Atom.Writable<{
     readonly data: import("effect/Option").Option<{
@@ -92,15 +106,19 @@ vi.mock("./workspace", () => ({ workspaceConnections: {} }));
 
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
+  harness.serverConfigs = Atom.make(new Map()).pipe(Atom.keepAlive) as typeof harness.serverConfigs;
   return {
     serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) },
-    environmentServerConfigsAtom: Atom.make(new Map()),
+    environmentServerConfigsAtom: harness.serverConfigs,
   };
 });
 
 vi.mock("./attachments", () => ({
   attachmentEnvironment: {
-    transcribeVoiceAttachment: { label: "transcribe", run: () => Effect.void },
+    transcribeVoiceAttachment: {
+      label: "transcribe",
+      run: (_registry: unknown, input: unknown) => harness.transcribeVoiceAttachment(input),
+    },
   },
 }));
 
@@ -176,6 +194,10 @@ import * as composerDrafts from "./use-composer-drafts";
 import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import {
+  clearLocalVoiceCaption,
+  registerLiveVoiceCaption,
+} from "../features/voice-input/localVoiceCaptions";
+import {
   completeQueuedMessageDelivery,
   prepareQueuedMessageAttachments,
   restoreRejectedQueuedMessage,
@@ -230,6 +252,7 @@ afterEach(() => {
   harness.removePersistedFile.mockClear();
   harness.removeOutboxMessage.mockClear();
   harness.prepareTurnAttachments.mockReset();
+  harness.transcribeVoiceAttachment.mockClear();
 });
 
 describe("thread outbox attachment preparation", () => {
@@ -272,6 +295,54 @@ describe("thread outbox attachment preparation", () => {
       });
       expect(harness.manager.revisionOf(message.messageId)).toBe(revision + 1);
     }),
+  );
+
+  it.effect(
+    "adopts a concurrent upload-only revision bump instead of abandoning attachment preparation",
+    () =>
+      Effect.gen(function* () {
+        const message = queuedMessage({
+          messageId: "message-upload-race",
+          text: "upload this recording",
+          fileUri: "file:///documents/t3-composer-attachments/voice.wav",
+        });
+        const uploadedAttachments = message.attachments.map((attachment) =>
+          attachment.type === "file"
+            ? {
+                ...attachment,
+                uploadedAttachmentId: "pending-race-upload",
+                uploadEnvironmentId: message.environmentId,
+              }
+            : attachment,
+        );
+        harness.prepareTurnAttachments.mockImplementationOnce((input) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() =>
+              harness.manager.modify(message.messageId, (current) => ({
+                ...current,
+                attachments: uploadedAttachments,
+              })),
+            );
+            expect(yield* input.persistUploadedReferences!(uploadedAttachments)).toBe("persisted");
+            return {
+              status: "ready",
+              attachments: [],
+              draftAttachments: uploadedAttachments,
+              pendingAttachmentIds: ["pending-race-upload"],
+            } as const;
+          }),
+        );
+        yield* Effect.promise(() => harness.manager.enqueue(message));
+        const revision = harness.manager.revisionOf(message.messageId);
+
+        const result = yield* prepareQueuedMessageAttachments(message);
+
+        expect(result).toMatchObject({
+          status: "ready",
+          persistedMessage: { attachments: uploadedAttachments },
+          deliveryRevision: revision + 1,
+        });
+      }),
   );
 
   it.effect("does not prepare a payload that was already replaced", () =>
@@ -322,6 +393,64 @@ describe("thread outbox drain delivery cleanup", () => {
           },
         );
         expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "forwards a ready streamed local voice caption when the server advertises voiceCaptionText",
+    () =>
+      Effect.gen(function* () {
+        const recordingName = "recording-1797466346345.wav";
+        registerLiveVoiceCaption(recordingName, Promise.resolve("Streamed live caption"));
+        yield* Effect.promise(() => Promise.resolve());
+        try {
+          const message: QueuedThreadMessage = {
+            ...queuedMessage({
+              messageId: "message-voice-caption-text",
+              text: "",
+            }),
+            transcribeVoiceAttachments: true,
+            attachments: [
+              {
+                id: "voice-1",
+                type: "file",
+                name: recordingName,
+                mimeType: "audio/wav",
+                sizeBytes: 32_044,
+                fileUri: `file:///documents/t3-composer-attachments/${recordingName}`,
+              },
+            ],
+          };
+          appAtomRegistry.set(
+            harness.serverConfigs,
+            new Map([
+              [
+                message.environmentId,
+                {
+                  environment: {
+                    capabilities: { voiceCaptions: true, voiceCaptionText: true },
+                  },
+                },
+              ],
+            ]),
+          );
+          yield* Effect.promise(() => harness.manager.enqueue(message));
+          yield* completeQueuedMessageDelivery(
+            message,
+            harness.manager.revisionOf(message.messageId),
+          );
+          expect(harness.transcribeVoiceAttachment).toHaveBeenCalledWith({
+            environmentId: message.environmentId,
+            input: {
+              threadId: message.threadId,
+              messageId: message.messageId,
+              text: "Streamed live caption",
+            },
+          });
+        } finally {
+          clearLocalVoiceCaption(recordingName);
+          appAtomRegistry.set(harness.serverConfigs, new Map());
+        }
       }),
   );
 

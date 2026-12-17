@@ -188,6 +188,16 @@ export function openSpeechStream(input: {
         fail(translatableError(msg("Could not send microphone audio.")));
       }
     },
+    feedPcm16: (pcm: Uint8Array) => {
+      if (closed || finishing || pcm.byteLength === 0) return;
+      pending.push(pcm);
+      pendingBytes += pcm.byteLength;
+      try {
+        pump();
+      } catch {
+        fail(translatableError(msg("Could not send microphone audio.")));
+      }
+    },
     finish: () => {
       finishing = true;
       try {

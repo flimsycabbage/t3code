@@ -189,4 +189,31 @@ class LivePcmCaptureTest {
       }
     }
   }
+
+  @Test fun unpacedStreamingDrainsTailBeforeStopReturnsAndIgnoresOutputErrors() = runTest {
+    val source = Source()
+    val output = Output()
+    val file = File.createTempFile("live-capture-stream-test-", ".pcm")
+    val first = ByteArray(3200) { (it % 251).toByte() }
+    val tail = byteArrayOf(7, 8, 9, 10)
+    val capture = LivePcmCapture(source, file, output, testScheduler.timeSource, paceOutput = false)
+    try {
+      capture.start(this, 300.0) {}
+      source.chunks.send(first)
+      output.first.await()
+      source.reading.receive()
+      source.reading.receive()
+
+      val stopped = async(start = CoroutineStart.UNDISPATCHED) { capture.stop() }
+      source.chunks.send(tail)
+      stopped.await()
+
+      assertTrue(output.ended.isCompleted)
+      assertArrayEquals(first + tail, output.bytes.toByteArray())
+      assertArrayEquals(first + tail, file.readBytes())
+    } finally {
+      capture.cancel()
+      file.delete()
+    }
+  }
 }

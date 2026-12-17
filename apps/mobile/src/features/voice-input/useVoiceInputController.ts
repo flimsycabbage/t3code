@@ -93,6 +93,7 @@ export function useVoiceInputController(input: {
       ),
       label: captured.label,
       recordingHandler: captured.recordingHandler ?? null,
+      captionEnvironmentId: captured.captionEnvironmentId ?? null,
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
         const root = rootNavigationRef.getRootState();

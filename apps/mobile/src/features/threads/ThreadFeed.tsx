@@ -374,6 +374,10 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  localVoiceCaptionAtom,
+  type LocalVoiceCaptionState,
+} from "../voice-input/localVoiceCaptions";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -844,6 +848,7 @@ function isMediaAttachment(attachment: ChatAttachment): boolean {
 
 const EMPTY_VOICE_CAPTION_TEXT_ATOM = Atom.make("");
 const EMPTY_VOICE_CAPTION_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false));
+const EMPTY_LOCAL_VOICE_CAPTION_ATOM = Atom.make<LocalVoiceCaptionState | null>(null);
 const selectVoiceCaptionsSupported = (config: ServerConfig | null) =>
   config?.environment.capabilities.voiceCaptions === true;
 
@@ -878,36 +883,23 @@ function VoiceCaptionsCopyButton(props: {
   );
 }
 
-function VoiceCaption(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly messageId: MessageId;
-  readonly attachmentId: string;
+function VoiceCaptionBody(props: {
+  readonly state:
+    | { readonly status: "running" }
+    | { readonly status: "failed" }
+    | { readonly status: "ready"; readonly text: string };
   readonly standalone: boolean;
   readonly bubbleColor: ColorValue;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly expanded: boolean;
   readonly onToggle: () => void;
+  readonly onRetry?: () => void;
 }) {
-  const { environmentId, threadId, messageId, attachmentId } = props;
-  const supported = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    selectVoiceCaptionsSupported,
-  );
-  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const result = useAtomValue(
-    supported && canRead
-      ? attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } })
-      : EMPTY_VOICE_CAPTION_RESULT_ATOM,
-  );
-  const data = AsyncResult.getOrElse(result, () => null);
-  if (!data || data.status === "none") return null;
   const statusClassName = cn(
     "text-xs",
     props.standalone ? "text-foreground-muted" : "text-user-bubble-foreground-muted",
   );
-  if (data.status === "running") {
+  if (props.state.status === "running") {
     return (
       <View className={cn("max-w-full", props.standalone ? "self-end pr-1" : "mt-1")}>
         <Text className={statusClassName}>
@@ -916,7 +908,7 @@ function VoiceCaption(props: {
       </View>
     );
   }
-  if (data.status === "failed") {
+  if (props.state.status === "failed") {
     return (
       <View
         className={cn(
@@ -927,21 +919,11 @@ function VoiceCaption(props: {
         <Text className={statusClassName}>
           <T>Couldn’t transcribe</T>
         </Text>
-        {canRetry ? (
+        {props.onRetry ? (
           <Pressable
             accessibilityRole="button"
             className="min-h-11 justify-center active:opacity-70"
-            onPress={() => {
-              void runAtomCommand(
-                appAtomRegistry,
-                attachmentEnvironment.transcribeVoiceAttachment,
-                {
-                  environmentId,
-                  input: { threadId, messageId, attachmentId },
-                },
-                { reportFailure: false, reportDefect: false },
-              );
-            }}
+            onPress={props.onRetry}
           >
             <Text className={cn(statusClassName, "font-t3-medium underline")}>
               <T>Retry</T>
@@ -965,10 +947,10 @@ function VoiceCaption(props: {
           fontSize: props.textStyle.fontSize,
           lineHeight: props.textStyle.lineHeight,
           fontFamily: props.textStyle.fontFamily,
-          writingDirection: textDirection(data.text),
+          writingDirection: textDirection(props.state.text),
         }}
       >
-        {data.text}
+        {props.state.text}
       </Text>
     </CollapsibleUserMessageBody>
   );
@@ -982,6 +964,92 @@ function VoiceCaption(props: {
     >
       {content}
     </View>
+  );
+}
+
+function PendingVoiceCaption(props: {
+  readonly attachmentName: string;
+  readonly standalone: boolean;
+  readonly bubbleColor: ColorValue;
+  readonly textStyle: NativeMarkdownTextStyle;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const localCaption = useAtomValue(localVoiceCaptionAtom(props.attachmentName));
+  if (!localCaption) return null;
+  return (
+    <VoiceCaptionBody
+      state={localCaption}
+      standalone={props.standalone}
+      bubbleColor={props.bubbleColor}
+      textStyle={props.textStyle}
+      expanded={props.expanded}
+      onToggle={props.onToggle}
+    />
+  );
+}
+
+function VoiceCaption(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly attachmentId: string;
+  readonly attachmentName?: string;
+  readonly standalone: boolean;
+  readonly bubbleColor: ColorValue;
+  readonly textStyle: NativeMarkdownTextStyle;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const { environmentId, threadId, messageId, attachmentId } = props;
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    selectVoiceCaptionsSupported,
+  );
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const result = useAtomValue(
+    supported && canRead
+      ? attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } })
+      : EMPTY_VOICE_CAPTION_RESULT_ATOM,
+  );
+  const localCaption = useAtomValue(
+    props.attachmentName
+      ? localVoiceCaptionAtom(props.attachmentName)
+      : EMPTY_LOCAL_VOICE_CAPTION_ATOM,
+  );
+  const serverData = AsyncResult.getOrElse(result, () => null);
+  const data =
+    serverData && serverData.status !== "none"
+      ? serverData.status === "running" && localCaption?.status === "ready"
+        ? localCaption
+        : serverData
+      : localCaption;
+  if (!data) return null;
+  return (
+    <VoiceCaptionBody
+      state={data}
+      standalone={props.standalone}
+      bubbleColor={props.bubbleColor}
+      textStyle={props.textStyle}
+      expanded={props.expanded}
+      onToggle={props.onToggle}
+      {...(canRetry
+        ? {
+            onRetry: () => {
+              void runAtomCommand(
+                appAtomRegistry,
+                attachmentEnvironment.transcribeVoiceAttachment,
+                {
+                  environmentId,
+                  input: { threadId, messageId, attachmentId },
+                },
+                { reportFailure: false, reportDefect: false },
+              );
+            },
+          }
+        : {})}
+    />
   );
 }
 
@@ -2855,14 +2923,26 @@ function renderFeedEntry(
               className={cn("items-end gap-3", hasBubble && "mb-2")}
               style={{ maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
             >
-              {pendingVoiceAttachments.map((attachment) => (
-                <ThreadInlineFilePreview
-                  key={attachment.id}
-                  source={{ kind: "document", attachment }}
-                  voiceDuration={voiceMessageDuration(attachment)}
-                  onPlaybackStart={props.onPlaybackStart}
-                />
-              ))}
+              {pendingVoiceAttachments.map((attachment) => {
+                const captionKey = `caption:${attachment.id}`;
+                return (
+                  <View key={attachment.id} className="max-w-full items-end gap-2">
+                    <ThreadInlineFilePreview
+                      source={{ kind: "document", attachment }}
+                      voiceDuration={voiceMessageDuration(attachment)}
+                      onPlaybackStart={props.onPlaybackStart}
+                    />
+                    <PendingVoiceCaption
+                      attachmentName={attachment.name}
+                      standalone
+                      bubbleColor={userBubbleColor}
+                      textStyle={styles.nativeTextStyle}
+                      expanded={props.expandedWorkRows[captionKey] ?? false}
+                      onToggle={() => props.onToggleUserMessage(captionKey, entry.id)}
+                    />
+                  </View>
+                );
+              })}
               {standaloneVoiceAttachments.map((attachment) => {
                 const captionKey = `caption:${attachment.id}`;
                 return (
@@ -2878,6 +2958,7 @@ function renderFeedEntry(
                       threadId={props.threadId}
                       messageId={message.id}
                       attachmentId={attachment.id}
+                      attachmentName={attachment.name}
                       standalone
                       bubbleColor={userBubbleColor}
                       textStyle={styles.nativeTextStyle}
@@ -2957,12 +3038,23 @@ function renderFeedEntry(
                         />
                       </Pressable>
                     ) : voiceMessageDuration(attachment) !== null ? (
-                      <ThreadInlineFilePreview
-                        key={attachment.id}
-                        source={{ kind: "document", attachment }}
-                        voiceDuration={voiceMessageDuration(attachment)}
-                        onPlaybackStart={props.onPlaybackStart}
-                      />
+                      <View key={attachment.id} className="max-w-full">
+                        <ThreadInlineFilePreview
+                          source={{ kind: "document", attachment }}
+                          voiceDuration={voiceMessageDuration(attachment)}
+                          onPlaybackStart={props.onPlaybackStart}
+                        />
+                        <PendingVoiceCaption
+                          attachmentName={attachment.name}
+                          standalone={false}
+                          bubbleColor={userBubbleColor}
+                          textStyle={styles.nativeTextStyle}
+                          expanded={props.expandedWorkRows[`caption:${attachment.id}`] ?? false}
+                          onToggle={() =>
+                            props.onToggleUserMessage(`caption:${attachment.id}`, entry.id)
+                          }
+                        />
+                      </View>
                     ) : (
                       <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
                     ),
@@ -2988,6 +3080,7 @@ function renderFeedEntry(
                                 threadId={props.threadId}
                                 messageId={message.id}
                                 attachmentId={attachment.id}
+                                attachmentName={attachment.name}
                                 standalone={false}
                                 bubbleColor={userBubbleColor}
                                 textStyle={styles.nativeTextStyle}

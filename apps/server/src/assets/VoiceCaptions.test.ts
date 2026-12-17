@@ -276,3 +276,61 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "persists client-supplied caption text immediately without batch inference and falls back when empty",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let transcribeCalls = 0;
+        const harness = yield* makeHarness({
+          transcribe: () =>
+            Effect.sync(() => {
+              transcribeCalls += 1;
+              return "Fallback transcript";
+            }),
+        });
+        const threadId = ThreadId.make("thread-6");
+        const messageId = MessageId.make("msg-6");
+        const id = yield* harness.addRecording(threadId, messageId);
+        const sub = yield* harness.subscribeToQueue(id);
+        assert.deepStrictEqual(sub.initial, { status: "none" });
+
+        yield* harness.captions.transcribeMessage({
+          threadId,
+          messageId,
+          text: "  Streamed during recording  ",
+        });
+        assert.deepStrictEqual(yield* Queue.take(sub.events), {
+          status: "ready",
+          text: "Streamed during recording",
+        });
+        assert.strictEqual(transcribeCalls, 0);
+        yield* Fiber.join(sub.fiber);
+
+        const lateSub = yield* harness.subscribeToQueue(id);
+        assert.deepStrictEqual(lateSub.initial, {
+          status: "ready",
+          text: "Streamed during recording",
+        });
+        yield* Fiber.join(lateSub.fiber);
+
+        // Blank or sentinel client text falls back to batch transcription.
+        const fallbackMessageId = MessageId.make("msg-7");
+        const fallbackId = yield* harness.addRecording(threadId, fallbackMessageId);
+        const fallbackSub = yield* harness.subscribeToQueue(fallbackId);
+        yield* harness.captions.transcribeMessage({
+          threadId,
+          messageId: fallbackMessageId,
+          text: "no-speech",
+        });
+        assert.deepStrictEqual(yield* Queue.take(fallbackSub.events), { status: "running" });
+        assert.deepStrictEqual(yield* Queue.take(fallbackSub.events), {
+          status: "ready",
+          text: "Fallback transcript",
+        });
+        assert.strictEqual(transcribeCalls, 1);
+        yield* Fiber.join(fallbackSub.fiber);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);

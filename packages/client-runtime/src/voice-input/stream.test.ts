@@ -145,3 +145,22 @@ it("sends negotiated PCM16 in merged frames and accepts acknowledgements without
   await expect(final).resolves.toBe("hello");
   expect(onText).not.toHaveBeenCalled();
 });
+
+it("streams raw PCM16 chunks without float conversion", async () => {
+  const { socket, stream, onText } = connect(undefined, undefined, {
+    audioEncoding: "pcm16",
+    partialText: false,
+  });
+  stream.feedPcm16(new Uint8Array([1, 2, 3, 4]));
+  stream.feedPcm16(new Uint8Array([5, 6]));
+  const final = stream.finish();
+  expect(socket.sent).toHaveLength(3);
+  expect(Array.from(socket.sent[0] as Uint8Array)).toEqual([1, 2, 3, 4]);
+  expect(Array.from(socket.sent[1] as Uint8Array)).toEqual([5, 6]);
+  expect(socket.sent[2]).toBe('{"type":"finish"}');
+  socket.receive({ type: "update", revision: 1, text: null });
+  socket.receive({ type: "update", revision: 2, text: null });
+  socket.receive({ type: "finished", text: "raw pcm" });
+  await expect(final).resolves.toBe("raw pcm");
+  expect(onText).not.toHaveBeenCalled();
+});

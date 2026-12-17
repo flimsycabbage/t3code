@@ -208,6 +208,28 @@ const make = Effect.gen(function* () {
     Queue.offerUnsafe(jobs, id);
   }, locked);
 
+  const saveProvided = Effect.fn("VoiceCaptions.saveProvided")(function* (
+    id: string,
+    text: string,
+  ) {
+    const state = yield* current(id);
+    if (state.status === "ready") return;
+    const path = resolveAttachmentPathById({ attachmentsDir, attachmentId: id });
+    if (
+      !path ||
+      !(yield* fs
+        .exists(path)
+        .pipe(Effect.mapError((cause) => new VoiceCaptionError({ operation: "request", cause }))))
+    ) {
+      return;
+    }
+    yield* sql`INSERT OR IGNORE INTO attachment_voice_captions (attachment_id, text, created_at)
+      VALUES (${id}, ${text}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`.pipe(
+      Effect.mapError((cause) => new VoiceCaptionError({ operation: "request", cause })),
+    );
+    publish(id, { status: "ready", text });
+  }, locked);
+
   const transcribeMessage = Effect.fn("VoiceCaptions.transcribeMessage")(function* (
     input: TranscribeVoiceAttachmentInput,
   ) {
@@ -223,6 +245,11 @@ const make = Effect.gen(function* () {
         voiceMessageDuration(file) !== null,
     );
     if (!recordings.length) return;
+    const provided = input.text === undefined ? "" : captionText(input.text);
+    if (provided && recordings.length === 1) {
+      yield* saveProvided(recordings[0]!.id, provided);
+      return;
+    }
     const status = yield* speech.status.pipe(
       Effect.mapError((cause) => new VoiceCaptionError({ operation: "request", cause })),
     );

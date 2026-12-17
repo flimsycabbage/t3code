@@ -14,6 +14,8 @@ import {
 } from "../../lib/composerImages";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
+import { finishActiveLiveVoiceCaption } from "./liveVoiceCaption";
+import { clearLocalVoiceCaption, registerLiveVoiceCaption } from "./localVoiceCaptions";
 import { decodeRecording } from "./voiceDestination";
 
 export async function attachVoiceRecording(input: {
@@ -25,6 +27,10 @@ export async function attachVoiceRecording(input: {
 }) {
   const operation = startComposerDraftOperation(input.draftKey);
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
+  const name = `recording-${Date.now()}.wav`;
+  const liveCaption = finishActiveLiveVoiceCaption(input.uri);
+  if (liveCaption) registerLiveVoiceCaption(name, liveCaption.promise);
+  let attached = false;
   try {
     const pcm = await decodeRecording(input.uri);
     if (cancelled()) return "cancelled" as const;
@@ -35,7 +41,6 @@ export async function attachVoiceRecording(input: {
       });
     }
     const contents = encodeSpeechWav({ s16le: pcm });
-    const name = `recording-${Date.now()}.wav`;
     const maxBytes = clampFileAttachmentUploadBytes(input.maxBytes);
     if (contents.byteLength > maxBytes) {
       const m = await getMessages();
@@ -65,7 +70,12 @@ export async function attachVoiceRecording(input: {
         ),
       });
     }
+    attached = true;
   } finally {
+    if (!attached && liveCaption) {
+      liveCaption.cancel();
+      clearLocalVoiceCaption(name);
+    }
     operation.finish();
   }
 }

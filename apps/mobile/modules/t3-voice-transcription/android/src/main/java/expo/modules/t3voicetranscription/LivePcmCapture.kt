@@ -35,7 +35,8 @@ internal class LivePcmCapture(
   private val source: PcmCaptureSource,
   val file: File,
   private val output: PcmOutput,
-  private val clock: TimeSource = TimeSource.Monotonic
+  private val clock: TimeSource = TimeSource.Monotonic,
+  private val paceOutput: Boolean = true
 ) {
   @Volatile private var worker: Job? = null
   private val completion = CompletableDeferred<Result<Unit>>()
@@ -98,23 +99,38 @@ internal class LivePcmCapture(
     val sender = launch {
       var deadline = 0L
       for (chunk in chunks) {
-        deadline = maxOf(
-          deadline + (chunk.size * 1000L + 31999) / 32000,
-          started.elapsedNow().inWholeMilliseconds
-        )
-        delay((deadline - started.elapsedNow().inWholeMilliseconds).coerceAtLeast(0))
-        output.write(chunk, chunk.size)
-        deadline = started.elapsedNow().inWholeMilliseconds
+        if (paceOutput) {
+          deadline = maxOf(
+            deadline + (chunk.size * 1000L + 31999) / 32000,
+            started.elapsedNow().inWholeMilliseconds
+          )
+          delay((deadline - started.elapsedNow().inWholeMilliseconds).coerceAtLeast(0))
+          output.write(chunk, chunk.size)
+          deadline = started.elapsedNow().inWholeMilliseconds
+        } else {
+          // Best-effort live streaming must never fail or stall raw audio capture.
+          runCatching { output.write(chunk, chunk.size) }
+        }
         sent += chunk.size
       }
     }
     val result = finishSource(runCatching { captureChunks(seconds, chunks) })
-    microphoneStopped.complete(result)
-    if (result.exceptionOrNull() !is CancellationException) onFinished(result.exceptionOrNull())
-    chunks.close()
-    result.getOrThrow()
-    sender.join()
-    requireCompleteAudio(sent == bytes) { "Speech recognition did not receive all captured audio." }
+    if (paceOutput) {
+      microphoneStopped.complete(result)
+      if (result.exceptionOrNull() !is CancellationException) onFinished(result.exceptionOrNull())
+      chunks.close()
+      result.getOrThrow()
+      sender.join()
+      requireCompleteAudio(sent == bytes) { "Speech recognition did not receive all captured audio." }
+    } else {
+      // Drain emitted chunks before stop() resolves so stream finish never races the final tail.
+      chunks.close()
+      sender.join()
+      runCatching { output.finish() }
+      microphoneStopped.complete(result)
+      if (result.exceptionOrNull() !is CancellationException) onFinished(result.exceptionOrNull())
+      result.getOrThrow()
+    }
   }
 
   private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>) {
@@ -140,7 +156,7 @@ internal class LivePcmCapture(
         }
         stream.write(buffer, 0, count)
         // Keep draining the microphone while inference starts or applies backpressure.
-        if (!chunks.trySend(buffer.copyOf(count)).isSuccess) {
+        if (!chunks.trySend(buffer.copyOf(count)).isSuccess && paceOutput) {
           throw VoiceTranscriptionException(
             "audio-overflow",
             "Speech recognition fell behind capture."

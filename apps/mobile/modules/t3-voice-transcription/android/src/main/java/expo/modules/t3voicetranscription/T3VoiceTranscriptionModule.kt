@@ -126,7 +126,10 @@ class T3VoiceTranscriptionModule : Module() {
       }
       Property("uri") { recorder -> recorder.uri }
       AsyncFunction("prepareToRecordAsync") Coroutine { recorder: LiveVoiceRecorder ->
-        withContext(Dispatchers.IO) { recorder.prepare() }
+        withContext(Dispatchers.IO) { recorder.prepare(streamPcm = false) }
+      }
+      AsyncFunction("prepareToStreamPcmAsync") Coroutine { recorder: LiveVoiceRecorder ->
+        withContext(Dispatchers.IO) { recorder.prepare(streamPcm = true) }
       }
       Function("record") { recorder: LiveVoiceRecorder -> recorder.record() }
       AsyncFunction("stop") Coroutine { recorder: LiveVoiceRecorder -> recorder.stop() }

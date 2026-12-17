@@ -1,5 +1,9 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  awaitLocalVoiceCaption,
+  readLocalVoiceCaptionText,
+} from "../features/voice-input/localVoiceCaptions";
 import { attachmentEnvironment } from "./attachments";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -21,7 +25,6 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -288,11 +291,39 @@ export const prepareQueuedMessageAttachments = Effect.fn("ThreadOutbox.prepareAt
       ) {
         if (isEditingQueuedMessage(queuedMessage.messageId)) return "abandon" as const;
         const updatedMessage = { ...queuedMessage, attachments: draftAttachments };
-        if (!(yield* Effect.promise(() => updateThreadOutboxMessage(updatedMessage, revision)))) {
+        if (yield* Effect.promise(() => updateThreadOutboxMessage(updatedMessage, revision))) {
+          persistedMessage = updatedMessage;
+          deliveryRevision = revision + 1;
+          return "persisted" as const;
+        }
+        // Background upload recording can persist the same uploaded ids on the queued message first.
+        if (isEditingQueuedMessage(queuedMessage.messageId)) return "abandon" as const;
+        const current = findCurrentQueuedMessage(queuedMessage.messageId);
+        const currentRevision = threadOutboxRevision(queuedMessage.messageId);
+        if (
+          !current ||
+          !queuedMessageDiffersOnlyByUploadRefs(queuedMessage, current, draftAttachments)
+        ) {
           return "abandon" as const;
         }
-        persistedMessage = updatedMessage;
-        deliveryRevision = revision + 1;
+        const alreadyRecorded = current.attachments.every(
+          (attachment, index) =>
+            attachment.uploadedAttachmentId === draftAttachments[index]?.uploadedAttachmentId &&
+            attachment.uploadEnvironmentId === draftAttachments[index]?.uploadEnvironmentId,
+        );
+        if (alreadyRecorded) {
+          persistedMessage = current;
+          deliveryRevision = currentRevision;
+          return "persisted" as const;
+        }
+        const mergedMessage = { ...current, attachments: draftAttachments };
+        if (
+          !(yield* Effect.promise(() => updateThreadOutboxMessage(mergedMessage, currentRevision)))
+        ) {
+          return "abandon" as const;
+        }
+        persistedMessage = mergedMessage;
+        deliveryRevision = currentRevision + 1;
         return "persisted" as const;
       }),
     });
@@ -305,6 +336,62 @@ export const prepareQueuedMessageAttachments = Effect.fn("ThreadOutbox.prepareAt
     return { status: "ready", prepared: result, persistedMessage, deliveryRevision } as const;
   },
 );
+
+function findCurrentQueuedMessage(messageId: MessageId): QueuedThreadMessage | undefined {
+  return Object.values(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom))
+    .flat()
+    .find((candidate) => candidate.messageId === messageId);
+}
+
+function attachmentIdentityMatches(
+  left: DraftComposerAttachment,
+  right: DraftComposerAttachment,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.type === right.type &&
+    left.name === right.name &&
+    left.mimeType === right.mimeType &&
+    left.sizeBytes === right.sizeBytes &&
+    left.fileUri === right.fileUri
+  );
+}
+
+function queuedMessageDiffersOnlyByUploadRefs(
+  original: QueuedThreadMessage,
+  current: QueuedThreadMessage,
+  expectedAttachments: ReadonlyArray<DraftComposerAttachment>,
+): boolean {
+  if (
+    current.environmentId !== original.environmentId ||
+    current.threadId !== original.threadId ||
+    current.commandId !== original.commandId ||
+    current.text !== original.text ||
+    current.restoreToDraft !== original.restoreToDraft ||
+    current.context !== original.context ||
+    current.modelSelection !== original.modelSelection ||
+    current.runtimeMode !== original.runtimeMode ||
+    current.interactionMode !== original.interactionMode ||
+    current.dispatchMode !== original.dispatchMode ||
+    current.compactBeforeSend !== original.compactBeforeSend ||
+    current.freshContext !== original.freshContext ||
+    current.transcribeVoiceAttachments !== original.transcribeVoiceAttachments ||
+    current.creation !== original.creation ||
+    current.createdAt !== original.createdAt ||
+    current.attachments.length !== expectedAttachments.length
+  ) {
+    return false;
+  }
+  return current.attachments.every((attachment, index) => {
+    const expected = expectedAttachments[index]!;
+    if (!attachmentIdentityMatches(attachment, expected)) return false;
+    return (
+      attachment.uploadedAttachmentId === undefined ||
+      (attachment.uploadedAttachmentId === expected.uploadedAttachmentId &&
+        attachment.uploadEnvironmentId === expected.uploadEnvironmentId)
+    );
+  });
+}
 
 function isQueuedMessagePayloadCurrent(
   message: QueuedThreadMessage,
@@ -336,33 +423,42 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   sequence?: number,
 ) {
   const { environmentId, threadId, messageId } = queuedMessage;
-  if (
-    queuedMessage.transcribeVoiceAttachments &&
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .voiceCaptions
-  ) {
-    void runAtomCommand(
-      appAtomRegistry,
-      attachmentEnvironment.transcribeVoiceAttachment,
-      { environmentId, input: { threadId, messageId } },
-      { reportFailure: false, reportDefect: false },
+  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
+    ?.environment.capabilities;
+  if (queuedMessage.transcribeVoiceAttachments && capabilities?.voiceCaptions) {
+    const voiceAttachments = queuedMessage.attachments.filter(
+      (attachment) => attachment.type === "file" && voiceMessageDuration(attachment) !== null,
     );
-    // Warm the caption subscription alongside the request so the row mounts with state ready.
-    if (readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) {
-      for (const attachment of queuedMessage.attachments) {
-        if (
-          attachment.type === "file" &&
-          attachment.uploadedAttachmentId &&
-          voiceMessageDuration(attachment) !== null
-        ) {
-          appAtomRegistry.get(
-            attachmentEnvironment.voiceCaption({
-              environmentId,
-              input: { attachmentId: attachment.uploadedAttachmentId },
-            }),
-          );
-        }
+    const singleVoiceName =
+      capabilities.voiceCaptionText && voiceAttachments.length === 1
+        ? voiceAttachments[0]?.name
+        : undefined;
+    const dispatchCaption = (text?: string) => {
+      void runAtomCommand(
+        appAtomRegistry,
+        attachmentEnvironment.transcribeVoiceAttachment,
+        {
+          environmentId,
+          input: {
+            threadId,
+            messageId,
+            ...(text ? { text } : {}),
+          },
+        },
+        { reportFailure: false, reportDefect: false },
+      );
+    };
+    if (singleVoiceName) {
+      const ready = readLocalVoiceCaptionText(singleVoiceName);
+      if (ready) {
+        dispatchCaption(ready);
+      } else {
+        void awaitLocalVoiceCaption(singleVoiceName).then((text) =>
+          dispatchCaption(text ?? undefined),
+        );
       }
+    } else {
+      dispatchCaption();
     }
   }
   clearThreadComposerError(

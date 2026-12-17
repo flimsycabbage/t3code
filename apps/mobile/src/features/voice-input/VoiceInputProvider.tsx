@@ -26,11 +26,17 @@ import {
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
+import {
+  cancelActiveLiveVoiceCaption,
+  feedActiveLiveVoiceCaption,
+  startActiveLiveVoiceCaption,
+} from "./liveVoiceCaption";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   cloudVoiceKeysAtom,
+  voiceConnectionAtom,
   voiceGrantAtom,
   voiceRouteAtom,
   voiceSpeechStatusAtom,
@@ -148,11 +154,13 @@ export const voiceInputAtom = Atom.make((get) => {
   });
   const recorder = createLazyVoiceRecorder({
     getDestination: () =>
-      session.getSnapshot().rawAudio || registry.get(voiceRouteAtom) !== null
-        ? "environment"
-        : "local",
+      session.getSnapshot().rawAudio
+        ? "raw-audio"
+        : registry.get(voiceRouteAtom) !== null
+          ? "environment"
+          : "local",
     create: (destination) =>
-      destination === "local"
+      destination === "local" || destination === "raw-audio"
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
         : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     onStatus: (status: RecordingStatus) => {
@@ -161,6 +169,22 @@ export const voiceInputAtom = Atom.make((get) => {
         hasError: status.hasError || status.mediaServicesDidReset === true,
         error: status.error,
         url: status.url,
+      });
+    },
+    onPcmChunk: ({ uri, pcm }) => feedActiveLiveVoiceCaption(uri, pcm),
+    onRecord: (uri, destination) => {
+      if (destination !== "raw-audio" || !uri || !registry.get(voiceCaptionsEnabledAtom)) return;
+      const environmentId = session.captionEnvironmentId;
+      if (!environmentId) return;
+      const prepared = registry.get(voiceConnectionAtom(environmentId));
+      if (!prepared) return;
+      startActiveLiveVoiceCaption({
+        uri,
+        environmentId,
+        prepared,
+        canSend: () =>
+          registry.get(voiceCaptionsEnabledAtom) &&
+          registry.get(voiceConnectionAtom(environmentId)) === prepared,
       });
     },
     selectInput: (inputs) => {
@@ -247,7 +271,15 @@ export const voiceInputAtom = Atom.make((get) => {
       session.controller.cancel();
     }
   });
+  const unsubscribeSession = session.subscribe(() => {
+    const phase = session.getSnapshot().state.phase;
+    if (phase === "idle" || phase === "error") {
+      cancelActiveLiveVoiceCaption();
+    }
+  });
   get.addFinalizer(() => {
+    unsubscribeSession();
+    cancelActiveLiveVoiceCaption();
     permission.dispose();
     session.dispose();
     recorder.release();
