@@ -970,39 +970,11 @@ function VoiceCaptionBody(props: {
   );
 }
 
-function PendingVoiceCaption(props: {
-  readonly environmentId: EnvironmentId;
-  readonly attachmentName: string;
-  readonly attachmentSizeBytes: number;
-  readonly standalone: boolean;
-  readonly bubbleColor: ColorValue;
-  readonly textStyle: NativeMarkdownTextStyle;
-  readonly expanded: boolean;
-  readonly onToggle: () => void;
-}) {
-  const localCaption = useAtomValue(
-    localVoiceCaptionAtom(
-      localVoiceCaptionKey(props.environmentId, props.attachmentName, props.attachmentSizeBytes),
-    ),
-  );
-  if (!localCaption) return null;
-  return (
-    <VoiceCaptionBody
-      state={localCaption}
-      standalone={props.standalone}
-      bubbleColor={props.bubbleColor}
-      textStyle={props.textStyle}
-      expanded={props.expanded}
-      onToggle={props.onToggle}
-    />
-  );
-}
-
 function VoiceCaption(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
-  readonly attachmentId: string;
+  readonly attachmentId: string | null;
   readonly attachmentName?: string;
   readonly attachmentSizeBytes?: number;
   readonly standalone: boolean;
@@ -1019,7 +991,7 @@ function VoiceCaption(props: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const result = useAtomValue(
-    supported && canRead
+    attachmentId !== null && supported && canRead
       ? attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } })
       : EMPTY_VOICE_CAPTION_RESULT_ATOM,
   );
@@ -1048,7 +1020,7 @@ function VoiceCaption(props: {
       textStyle={props.textStyle}
       expanded={props.expanded}
       onToggle={props.onToggle}
-      {...(canRetry
+      {...(attachmentId !== null && canRetry
         ? {
             onRetry: () => {
               void runAtomCommand(
@@ -2715,7 +2687,9 @@ function renderFeedEntry(
     const presentation = resolveUserMessagePresentation(message);
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
     const attachments = message.attachments ?? [];
-    const pendingAttachments = entry.pendingMessage?.attachments ?? [];
+    // Server attachments replace pending copies immediately during outbox cleanup to prevent double renders.
+    const pendingAttachments =
+      attachments.length > 0 ? [] : (entry.pendingMessage?.attachments ?? []);
     const renderedText = isUser
       ? withoutVoiceReferences(
           presentation.text,
@@ -2864,7 +2838,21 @@ function renderFeedEntry(
       const nonVoicePendingAttachments = standaloneMedia
         ? pendingBubbleAttachments.filter((attachment) => !isPendingVoiceAttachment(attachment))
         : pendingBubbleAttachments;
-      const hasVoiceStack = standaloneVoiceAttachments.length + pendingVoiceAttachments.length > 0;
+      const voiceStackItems = [
+        ...pendingVoiceAttachments.map((attachment) => ({ kind: "pending" as const, attachment })),
+        ...standaloneVoiceAttachments.map((attachment) => ({
+          kind: "persisted" as const,
+          attachment,
+        })),
+      ];
+      const voiceStackCounts = new Map<string, number>();
+      const keyedVoiceStackItems = voiceStackItems.map((item) => {
+        const baseKey = `${item.attachment.name}:${item.attachment.sizeBytes}`;
+        const occurrence = voiceStackCounts.get(baseKey) ?? 0;
+        voiceStackCounts.set(baseKey, occurrence + 1);
+        return { ...item, voiceKey: `${baseKey}:${occurrence}` };
+      });
+      const hasVoiceStack = keyedVoiceStackItems.length > 0;
       const voiceAttachmentIds = visibleAttachments.flatMap((attachment) =>
         isVoiceAttachment(attachment) ? [attachment.id] : [],
       );
@@ -2937,45 +2925,34 @@ function renderFeedEntry(
               className={cn("items-end gap-3", hasBubble && "mb-2")}
               style={{ maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
             >
-              {pendingVoiceAttachments.map((attachment) => {
-                const captionKey = `caption:${attachment.id}`;
+              {keyedVoiceStackItems.map((item) => {
+                const captionKey = `caption:${item.voiceKey}`;
                 return (
-                  <View key={attachment.id} className="max-w-full items-end gap-2">
-                    <ThreadInlineFilePreview
-                      source={{ kind: "document", attachment }}
-                      voiceDuration={voiceMessageDuration(attachment)}
-                      onPlaybackStart={props.onPlaybackStart}
-                    />
-                    <PendingVoiceCaption
-                      environmentId={props.environmentId}
-                      attachmentName={attachment.name}
-                      attachmentSizeBytes={attachment.sizeBytes}
-                      standalone
-                      bubbleColor={userBubbleColor}
-                      textStyle={styles.nativeTextStyle}
-                      expanded={props.expandedWorkRows[captionKey] ?? false}
-                      onToggle={() => props.onToggleUserMessage(captionKey, entry.id)}
-                    />
-                  </View>
-                );
-              })}
-              {standaloneVoiceAttachments.map((attachment) => {
-                const captionKey = `caption:${attachment.id}`;
-                return (
-                  <View key={attachment.id} className="max-w-full items-end gap-2">
-                    <MessageAttachmentFile
-                      environmentId={props.environmentId}
-                      attachment={attachment}
-                      onPressPreview={props.onPressPreview}
-                      onPlaybackStart={props.onPlaybackStart}
-                    />
+                  <View key={item.voiceKey} className="max-w-full items-end gap-2">
+                    {item.kind === "pending" ? (
+                      // Wrapper keeps VoiceMessage's internal self-start from overriding items-end.
+                      <View>
+                        <ThreadInlineFilePreview
+                          source={{ kind: "document", attachment: item.attachment }}
+                          voiceDuration={voiceMessageDuration(item.attachment)}
+                          onPlaybackStart={props.onPlaybackStart}
+                        />
+                      </View>
+                    ) : (
+                      <MessageAttachmentFile
+                        environmentId={props.environmentId}
+                        attachment={item.attachment}
+                        onPressPreview={props.onPressPreview}
+                        onPlaybackStart={props.onPlaybackStart}
+                      />
+                    )}
                     <VoiceCaption
                       environmentId={props.environmentId}
                       threadId={props.threadId}
                       messageId={message.id}
-                      attachmentId={attachment.id}
-                      attachmentName={attachment.name}
-                      attachmentSizeBytes={attachment.sizeBytes}
+                      attachmentId={item.kind === "persisted" ? item.attachment.id : null}
+                      attachmentName={item.attachment.name}
+                      attachmentSizeBytes={item.attachment.sizeBytes}
                       standalone
                       bubbleColor={userBubbleColor}
                       textStyle={styles.nativeTextStyle}
@@ -3061,8 +3038,11 @@ function renderFeedEntry(
                           voiceDuration={voiceMessageDuration(attachment)}
                           onPlaybackStart={props.onPlaybackStart}
                         />
-                        <PendingVoiceCaption
+                        <VoiceCaption
                           environmentId={props.environmentId}
+                          threadId={props.threadId}
+                          messageId={message.id}
+                          attachmentId={null}
                           attachmentName={attachment.name}
                           attachmentSizeBytes={attachment.sizeBytes}
                           standalone={false}
@@ -3169,7 +3149,7 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+            <View className="mt-1 min-h-7 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
