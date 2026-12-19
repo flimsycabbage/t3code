@@ -48,6 +48,9 @@ import {
 import {
   type AssistantCitation,
   type ChatAttachment,
+  type VoiceCaptionState,
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
   type EnvironmentId,
   isThreadMoveMessage,
   MessageId,
@@ -82,7 +85,12 @@ import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useScheduledTaskTitle } from "../../state/server.ts";
+import { attachmentCommands } from "../../state/attachments.ts";
+import {
+  useScheduledTaskTitle,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -465,7 +473,81 @@ export function isAutomationMessage(
   );
 }
 
+const noCaption = Atom.make(AsyncResult.initial<VoiceCaptionState>());
+
+type UserFileCardProps = {
+  readonly threadRef: ScopedThreadRef;
+  readonly messageId: MessageId;
+  readonly attachment: ChatAttachment;
+  readonly maxWidth: number;
+  readonly download?: boolean;
+  readonly standalone?: boolean;
+};
+
+function UserFileCard(props: UserFileCardProps) {
+  const card = <AttachmentFileCard {...props} />;
+  if (voiceMessageDuration(props.attachment) === null) return card;
+  return (
+    <View layout={{ gap: 4 }}>
+      {card}
+      <VoiceTranscript {...props} />
+    </View>
+  );
+}
+
+function VoiceTranscript(props: UserFileCardProps) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { environmentId, threadId } = props.threadRef;
+  const attachmentId = props.attachment.id;
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.voiceCaptions === true,
+  );
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const result = useAtomValue(
+    supported && canRead
+      ? attachmentCommands.voiceCaption({ environmentId, input: { attachmentId } })
+      : noCaption,
+  );
+  const caption = AsyncResult.getOrElse(result, () => null);
+  if (!caption || caption.status === "none") return null;
+  const color = props.download || props.standalone ? theme.foreground : theme.userBubbleForeground;
+  return (
+    <View layout={{ maxWidth: props.maxWidth, gap: 4, alignItems: "flex-start" }}>
+      <Text fontSize={caption.status === "ready" ? 16 : 13} lineHeight={22} color={color}>
+        {caption.status === "ready"
+          ? caption.text
+          : caption.status === "running"
+            ? m(msg("Transcribing…"))
+            : m(msg("Couldn’t transcribe"))}
+      </Text>
+      {caption.status === "ready" ? <CopyButton text={caption.text} /> : null}
+      {caption.status === "failed" && canRetry ? (
+        <Pressable
+          layout={{ minHeight: 44, justifyContent: "center" }}
+          onPress={() =>
+            void runAtomCommand(
+              appAtomRegistry,
+              attachmentCommands.transcribeVoiceAttachment,
+              { environmentId, input: { threadId, messageId: props.messageId, attachmentId } },
+              { reportFailure: false, reportDefect: false },
+            )
+          }
+        >
+          <Text fontSize={14} fontWeight="medium" color={color}>
+            {m(msg("Retry"))}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 function UserMessageBubbleContent(props: {
+  readonly messageId: MessageId;
+  readonly voiceOnly?: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly citations: ReturnType<typeof collectAssistantCitations>;
   readonly bubbleAttachments: ReadonlyArray<ChatAttachment>;
@@ -539,8 +621,10 @@ function UserMessageBubbleContent(props: {
             background={`${theme.userBubbleForeground}26`}
           />
         ) : (
-          <AttachmentFileCard
+          <UserFileCard
             key={attachment.id}
+            messageId={props.messageId}
+            standalone={props.voiceOnly === true}
             threadRef={props.threadRef}
             attachment={attachment}
             maxWidth={props.mediaWidth - 28}
@@ -646,6 +730,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
           {props.expanded && hasBody ? (
             <View layout={AUTOMATION_BODY_LAYOUT}>
               <UserMessageBubbleContent
+                messageId={message.id}
                 threadRef={threadRef}
                 citations={citations}
                 bubbleAttachments={attachments}
@@ -779,8 +864,9 @@ const UserMessage = memo(function UserMessage(props: {
           <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
         ) : null}
         {fileCards?.map((attachment) => (
-          <AttachmentFileCard
+          <UserFileCard
             key={attachment.id}
+            messageId={message.id}
             threadRef={threadRef}
             attachment={attachment}
             maxWidth={mediaWidth}
@@ -825,8 +911,10 @@ const UserMessage = memo(function UserMessage(props: {
               </Pressable>
             ))}
             <UserMessageBubbleContent
+              messageId={message.id}
               threadRef={threadRef}
               citations={citations}
+              voiceOnly={voiceOnly}
               bubbleAttachments={bubbleAttachments}
               inlineAttachmentIds={inlineAttachmentIds}
               bubbleViews={bubbleViews}

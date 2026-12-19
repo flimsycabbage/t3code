@@ -772,58 +772,66 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
   }),
 );
 
-it.effect("recovers Auto stream finalization on a fresh CPU worker with retained audio", () => {
-  const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
-  return Effect.gen(function* () {
-    const cpu = {
-      ...native,
-      backend: "CPU",
-      begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
-      feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
-        revision: 1,
-        text: { committed: "", tentative: "" },
-      })),
-      finish: vi.fn<LoadedNativeModel["finish"]>(async () => "Robert"),
-      dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
-    };
-    const gpu = {
-      ...native,
-      finish: vi.fn<LoadedNativeModel["finish"]>(async () => {
-        throw new Error("GPU finish failed");
-      }),
-    };
-    loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
-    const speech = yield* SpeechService.SpeechService;
-    const chunks = [new Float32Array([0.25, 0]), new Float32Array([-0.5])];
-    yield* Effect.gen(function* () {
-      const stream = yield* speech.startStream({
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "fr",
-        speechCustomWords: [{ term: "Bob", aliases: ["Robert"] }],
-      });
-      for (const chunk of chunks) yield* stream.feed(new Uint8Array(chunk.buffer));
-      expect(yield* stream.finish).toBe("Bob");
-      expect(cpu.feed.mock.calls.map(([chunk]) => [...chunk])).toEqual(
-        chunks.map((chunk) => [...chunk]),
+it.effect.each([false, true])(
+  "recovers Auto stream finalization with retained audio (background=%s)",
+  (background) => {
+    const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
+    return Effect.gen(function* () {
+      const cpu = {
+        ...native,
+        backend: "CPU",
+        begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
+        feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
+          revision: 1,
+          text: { committed: "", tentative: "" },
+        })),
+        finish: vi.fn<LoadedNativeModel["finish"]>(async () => "Robert"),
+        dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+      };
+      const gpu = {
+        ...native,
+        finish: vi.fn<LoadedNativeModel["finish"]>(async () => {
+          throw new Error("GPU finish failed");
+        }),
+      };
+      loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
+      const speech = yield* SpeechService.SpeechService;
+      const chunks = [new Float32Array([0.25, 0]), new Float32Array([-0.5])];
+      yield* Effect.gen(function* () {
+        const stream = yield* speech.startStream(
+          {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "fr",
+            speechCustomWords: background ? [] : [{ term: "Bob", aliases: ["Robert"] }],
+          },
+          { audioEncoding: "float32", partialText: !background, background, onPreempt: () => {} },
+        );
+        for (const chunk of chunks) yield* stream.feed(new Uint8Array(chunk.buffer));
+        expect(yield* stream.finish).toBe(background ? "Robert" : "Bob");
+        expect(cpu.feed.mock.calls.map(([chunk]) => [...chunk])).toEqual(
+          chunks.map((chunk) => [...chunk]),
+        );
+        expect(cpu.begin).toHaveBeenCalledWith(
+          { timestamps: "none", language: "fr" },
+          true,
+          "test.gguf",
+        );
+        expect(gpu.dispose).toHaveBeenCalledOnce();
+        expect(cpu.dispose).not.toHaveBeenCalled();
+        const busy = yield* Effect.result(speech.selectModel(FALLBACK_MODEL_ID));
+        expect(Result.isFailure(busy) && busy.failure).toMatchObject({ _tag: "SpeechBusyError" });
+      }).pipe(Effect.scoped);
+      expect(loadNative.mock.calls.map(([path, , , acceleration]) => [path, acceleration])).toEqual(
+        [
+          ["test.gguf", "auto"],
+          ["test.gguf", "cpu"],
+        ],
       );
-      expect(cpu.begin).toHaveBeenCalledWith(
-        { timestamps: "none", language: "fr" },
-        true,
-        "test.gguf",
-      );
-      expect(gpu.dispose).toHaveBeenCalledOnce();
-      expect(cpu.dispose).not.toHaveBeenCalled();
-      const busy = yield* Effect.result(speech.selectModel(FALLBACK_MODEL_ID));
-      expect(Result.isFailure(busy) && busy.failure).toMatchObject({ _tag: "SpeechBusyError" });
-    }).pipe(Effect.scoped);
-    expect(loadNative.mock.calls.map(([path, , , acceleration]) => [path, acceleration])).toEqual([
-      ["test.gguf", "auto"],
-      ["test.gguf", "cpu"],
-    ]);
-    yield* speech.selectModel(FALLBACK_MODEL_ID);
-    expect(cpu.dispose).toHaveBeenCalledOnce();
-  }).pipe(Effect.provide(layer));
-});
+      yield* speech.selectModel(FALLBACK_MODEL_ID);
+      expect(cpu.dispose).toHaveBeenCalledOnce();
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 it.effect("gives dictation the model when a background transcription is still running", () => {
   const { native, layer } = makeHarness();

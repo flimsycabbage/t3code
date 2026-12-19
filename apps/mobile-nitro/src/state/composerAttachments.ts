@@ -8,7 +8,6 @@ import {
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
   clampFileAttachmentUploadBytes,
-  createAttachmentEnvironmentAtoms,
   deletePendingAttachmentUpload,
   fileAttachmentTooLargeMessage,
   runAttachmentUploadCycle,
@@ -38,7 +37,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { attachmentCommands } from "./attachments.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
@@ -119,7 +118,6 @@ const uploadStatusAtom = Atom.family((key: string) =>
   Atom.map(uploadStatusesAtom, (statuses) => statuses[key]),
 );
 
-const attachmentCommands = createAttachmentEnvironmentAtoms(connectionAtomRuntime);
 const uploadKey = (environmentId: EnvironmentId, attachmentId: string) =>
   `${environmentId}:${attachmentId}`;
 

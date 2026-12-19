@@ -32,6 +32,7 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import { transcribeSentRecordings, voiceCaptionsEnabled } from "./attachments.ts";
 import { uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
@@ -62,6 +63,7 @@ const QueuedNewChat = Schema.Struct({
   commandId: CommandId,
   text: Schema.String,
   attachments: Schema.Array(SavedDraftAttachment),
+  transcribeVoiceAttachments: Schema.optionalKey(Schema.Boolean),
   title: Schema.String,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -276,6 +278,7 @@ function pruneDelivered() {
 }
 
 function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
+  if (chat.transcribeVoiceAttachments) transcribeSentRecordings(chat, chat.messageId, attachments);
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
   releaseSavedModelPick(chat, chat.modelSelection);
@@ -492,7 +495,11 @@ export async function enqueueNewChat(
 ): Promise<{ readonly queued: boolean } | null> {
   if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
-  await setOutbox([...readOutbox(), chat]);
+  const transcribe = chat.attachments.length > 0 && voiceCaptionsEnabled();
+  await setOutbox([
+    ...readOutbox(),
+    transcribe ? { ...chat, transcribeVoiceAttachments: true } : chat,
+  ]);
   return { queued };
 }
 

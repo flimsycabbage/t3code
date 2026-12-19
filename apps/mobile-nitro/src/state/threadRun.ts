@@ -1,3 +1,4 @@
+import { transcribeSentRecordings } from "./attachments.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
@@ -507,6 +508,7 @@ export async function saveQueuedRunEdit(
     },
   });
   if (result._tag === "Success") {
+    transcribeSentRecordings(ref, edit.messageId, added);
     if (finish(true)) discardEditDraft(ref, edit.runId);
     return null;
   }

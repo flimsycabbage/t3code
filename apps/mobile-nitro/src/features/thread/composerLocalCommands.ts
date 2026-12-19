@@ -42,6 +42,7 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { transcribeSentRecordings } from "../../state/attachments.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { isCurrentQueuedRunEdit, useQueuedRunEdit } from "../../state/threadRun.ts";
 import {
@@ -285,6 +286,7 @@ export async function startSideChat(
       };
     }
   }
+  const messageId = MessageId.make(randomUUID());
   const turn = await runAtomCommand(
     appAtomRegistry,
     threadEnvironment.startTurn,
@@ -293,7 +295,7 @@ export async function startSideChat(
       input: {
         threadId: targetThreadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId,
           role: "user",
           text: input.prompt,
           attachments: input.attachments,
@@ -322,6 +324,7 @@ export async function startSideChat(
       message: failureMessage(turn, mNow(msg("Could not send the side chat message."))),
     };
   }
+  transcribeSentRecordings(targetRef, messageId, input.attachments);
   return { _tag: "Started", ref: targetRef };
 }
 

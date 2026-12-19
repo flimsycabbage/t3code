@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -18,24 +17,18 @@ export const attachmentEnvironment = createAttachmentEnvironmentAtoms(connection
 export function requestVoiceCaption(
   environmentId: EnvironmentId,
   input: TranscribeVoiceAttachmentInput,
-  attempt = 0,
+  canSend: () => boolean = () => true,
 ) {
-  if (
-    !appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .voiceCaptions ||
-    !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-  )
-    return;
-  void runAtomCommand(
+  attachmentEnvironment.requestVoiceCaption(
     appAtomRegistry,
-    attachmentEnvironment.transcribeVoiceAttachment,
-    { environmentId, input },
-    { reportFailure: false, reportDefect: false },
-  ).then((result) => {
-    if (result._tag === "Failure" && attempt === 0) {
-      setTimeout(() => requestVoiceCaption(environmentId, input, 1), 2_000);
-    }
-  });
+    environmentId,
+    input,
+    () =>
+      canSend() &&
+      appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+        .voiceCaptions === true &&
+      readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+  );
 }
 
 export function transcribeSentRecordings(
@@ -46,10 +39,14 @@ export function transcribeSentRecordings(
   const voiceAttachments = attachments.filter((file) => voiceMessageDuration(file) !== null);
   if (voiceAttachments.length === 0 || !shouldTranscribeRecordings()) return;
   for (const file of voiceAttachments) {
-    requestVoiceCaption(environmentId, {
-      ...input,
-      attachmentName: file.name,
-      attachmentSizeBytes: file.sizeBytes,
-    });
+    requestVoiceCaption(
+      environmentId,
+      {
+        ...input,
+        attachmentName: file.name,
+        attachmentSizeBytes: file.sizeBytes,
+      },
+      shouldTranscribeRecordings,
+    );
   }
 }
