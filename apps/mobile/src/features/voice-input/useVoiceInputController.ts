@@ -1,5 +1,9 @@
+import { voiceCaptionsEnabledAtom } from "../../state/voiceCaptions";
 import { StackActions, useFocusEffect, useRoute } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useCallback, useEffect, useRef } from "react";
 import {
   voiceInputBlocksSubmission,
@@ -7,15 +11,24 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
+import { subscribeAppActive } from "../../lib/appState";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
-import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
+import {
+  prewarmVoiceCaptionsEnvironment,
+  prewarmVoiceDestination,
+  voiceConnectionAtom,
+  voicePrewarmConnectionAtom,
+  voiceSpeechStatusAtom,
+} from "./voiceDestination";
 import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
+const EMPTY_PREWARM_CONNECTION_ATOM = Atom.make<PreparedConnection | null>(null);
+const EMPTY_SPEECH_STATUS_ATOM = Atom.make<unknown>(null);
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
@@ -28,6 +41,7 @@ export function useVoiceInputController(input: {
   readonly disabled?: boolean;
   readonly hidden?: boolean;
   readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
+  readonly captionEnvironmentId?: EnvironmentId | null;
   readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
@@ -85,6 +99,7 @@ export function useVoiceInputController(input: {
       waitForDraft: captured.waitForDraft,
       label: captured.label,
       recordingHandler: captured.recordingHandler ?? null,
+      captionEnvironmentId: captured.captionEnvironmentId ?? null,
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
         const root = rootNavigationRef.getRootState();
@@ -132,15 +147,47 @@ export function useVoiceInputController(input: {
     isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy);
   const micVisible =
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
+  const captionPrewarmEnabled = useAtomValue(voiceCaptionsEnabledAtom);
+  const captionEnvironmentId = input.captionEnvironmentId ?? null;
+  const captionActive =
+    input.ownerKey !== null &&
+    !input.hidden &&
+    !!input.recordingHandler &&
+    captionPrewarmEnabled &&
+    captionEnvironmentId !== null;
+  const captionMicVisible = isAvailable && !isBusy && captionActive;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
+  // Keep speech status warm through recording too so canStreamVoiceCaptions reads cached missing-model state.
+  useAtomValue(
+    captionActive ? voiceSpeechStatusAtom(captionEnvironmentId) : EMPTY_SPEECH_STATUS_ATOM,
+  );
+  const captionPrewarmConnection = useAtomValue(
+    captionActive ? voiceConnectionAtom(captionEnvironmentId) : EMPTY_PREWARM_CONNECTION_ATOM,
+  );
   useFocusEffect(
     useCallback(() => {
-      if (micVisible && prewarmConnection) {
-        prewarmVoiceDestination(prewarmConnection, () =>
-          appAtomRegistry.get(voiceInputAvailableAtom),
-        );
-      }
-    }, [micVisible, prewarmConnection]),
+      const prewarm = () => {
+        if (micVisible && prewarmConnection) {
+          prewarmVoiceDestination(prewarmConnection, () =>
+            appAtomRegistry.get(voiceInputAvailableAtom),
+          );
+        }
+        if (captionMicVisible && captionPrewarmConnection) {
+          prewarmVoiceCaptionsEnvironment(captionEnvironmentId, captionPrewarmConnection, () =>
+            appAtomRegistry.get(voiceCaptionsEnabledAtom),
+          );
+        }
+      };
+      prewarm();
+      // The computer may have unloaded the model while this screen sat in the background.
+      return subscribeAppActive(prewarm);
+    }, [
+      captionEnvironmentId,
+      captionMicVisible,
+      captionPrewarmConnection,
+      micVisible,
+      prewarmConnection,
+    ]),
   );
   return {
     dictationEdit: session.dictationEditFor(input.ownerKey),

@@ -150,6 +150,10 @@ vi.mock("./preferences", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
 });
+vi.mock("./voiceCaptions", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { requestVoiceCaptionsForMessage: vi.fn(), voiceCaptionsEnabledAtom: Atom.make(false) };
+});
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");

@@ -121,6 +121,7 @@ vi.mock("./threads", async () => {
     environmentThreadDetails: { stateAtom: () => Atom.make(null) },
   };
 });
+vi.mock("./voiceCaptions", () => ({ requestVoiceCaptionsForMessage: vi.fn() }));
 vi.mock("./git", async () => ({
   gitEnvironment: {
     preparePullRequestThread: state.command(await import("effect/Effect"), state.checkout),

@@ -824,3 +824,29 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
     expect(cpu.dispose).toHaveBeenCalledOnce();
   }).pipe(Effect.provide(layer));
 });
+
+it.effect("gives dictation the model when a background transcription is still running", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const started = yield* Deferred.make<void>();
+    native.transcribe.mockImplementationOnce(() => {
+      Deferred.doneUnsafe(started, Exit.void);
+      return new Promise(() => {});
+    });
+    const pcm16 = new Uint8Array(new Int16Array([1000, -1000]).buffer);
+    const background = yield* speech
+      .transcribeInBackground(pcm16, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "pcm16")
+      .pipe(Effect.result, Effect.forkChild);
+    yield* Deferred.await(started);
+
+    const dictation = yield* speech
+      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+      .pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("2 seconds");
+
+    const result = yield* Fiber.join(background);
+    expect(Result.isFailure(result) && result.failure).toMatchObject({ _tag: "SpeechBusyError" });
+    expect(Exit.isSuccess(yield* Fiber.await(dictation))).toBe(true);
+  }).pipe(Effect.provide(layer));
+});

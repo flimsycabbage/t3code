@@ -83,6 +83,7 @@ import {
   chooseTranscriptCleanup,
   useCleanupGrant,
   useRawAudioChoice,
+  useVoiceCaptions,
 } from "../../speech/voiceConsent";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
@@ -93,6 +94,7 @@ import {
 import { useTextGenerationTargets } from "../../textGenerators";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
+  usePrimaryEnvironmentId,
   useEnvironments,
 } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
@@ -690,6 +692,32 @@ function CleanupModelRow() {
       }
     />
   );
+}
+
+function useVoiceStatus(prepared: PreparedConnection | null) {
+  const [status, setStatus] = useState<EnvironmentSpeechStatus | null>(null);
+  const [connection, setConnection] = useState(prepared);
+  if (connection !== prepared) {
+    setConnection(prepared);
+    setStatus(null);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads speech status for a secondary caption host without pulling its full model catalog
+  useEffect(() => {
+    if (!prepared) return;
+    const abortController = new AbortController();
+    void runEnvironmentSpeech(getEnvironmentSpeechStatus(prepared), {
+      signal: abortController.signal,
+    }).then(
+      (nextStatus) => {
+        if (!abortController.signal.aborted) setStatus(nextStatus);
+      },
+      () => {},
+    );
+    return () => {
+      abortController.abort();
+    };
+  }, [prepared]);
+  return status;
 }
 
 function useVoiceModels(prepared: PreparedConnection | null) {
@@ -1423,6 +1451,8 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const [voiceCaptions, setVoiceCaptions] = useVoiceCaptions();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1480,6 +1510,20 @@ export function VoiceSettingsPanel() {
   }, [refreshMicrophones]);
   const modelStatus = catalog.status;
   const target = settingsScope?.target;
+  const captionHostId = target?.environmentId ?? primaryEnvironmentId ?? prepared?.environmentId;
+  const captionHost = environments.find(
+    (environment) => environment.environmentId === captionHostId,
+  );
+  const captionConnection = Option.getOrNull(usePreparedConnection(captionHostId ?? null));
+  const captionHostStatus = useVoiceStatus(
+    rawAudio &&
+      captionHost?.serverConfig?.environment.capabilities.voiceCaptions &&
+      captionHostId !== prepared?.environmentId
+      ? captionConnection
+      : null,
+  );
+  const captionStatus = captionHostId === prepared?.environmentId ? modelStatus : captionHostStatus;
+
   const members = settingsScope?.scope.members;
   const project =
     members?.find(
@@ -1849,6 +1893,31 @@ export function VoiceSettingsPanel() {
               aria-label={gt`Raw audio`}
               checked={rawAudio === true}
               onCheckedChange={setRawAudio}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-captions")}
+          devicePreference
+          description={
+            <>
+              {gt`Adds a transcript under recordings you send from this device. The thread’s computer transcribes them. The agent only gets the audio.`}
+              {rawAudio &&
+              captionHost?.serverConfig?.environment.capabilities.voiceCaptions === true &&
+              captionStatus?.supported === true &&
+              captionStatus.state === "missing-model" ? (
+                <span className="mt-1 block">
+                  {gt`Download a local speech model on the thread’s computer to transcribe recordings.`}
+                </span>
+              ) : null}
+            </>
+          }
+          control={
+            <Switch
+              aria-label={gt`Transcribe sent recordings`}
+              checked={voiceCaptions}
+              disabled={rawAudio !== true}
+              onCheckedChange={setVoiceCaptions}
             />
           }
         />

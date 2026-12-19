@@ -3,6 +3,8 @@
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
+  "2bded50e714e9581": "Transcrever gravações enviadas",
+  "d9b05db0cf39f748": "Adiciona uma transcrição abaixo das gravações enviadas deste dispositivo. O computador da conversa faz a transcrição. O agente recebe apenas o áudio.",
   "50b334d6f70f8d11": "Áudio original",
   "58340a699c9ec941": "Chat paralelo",
   "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
@@ -11016,6 +11018,8 @@
     }
   ],
   "31c5a7eb89641aba": "Editar a partir daqui",
+  "3a3db578eb715382": "Transcrevendo…",
+  "9bd0e91c7f40b683": "Não foi possível transcrever",
   "918cd5477d0c0e9b": "Mostrar mensagem completa",
   "b11d48e47593e6a3": ["Entrada da ferramenta\n", ["input"]],
   "7a9c5b35707022e9": [
@@ -21029,6 +21033,7 @@
   "4aff6a945816a99f": "Nomes e termos para escrever do seu jeito, salvos neste dispositivo.",
   "745975a3581da25c": "Limpar transcrições",
   "5d9225bd1bc83965": "Desativado por padrão. Envia a transcrição e o texto próximo do rascunho, nunca o áudio, ao modelo de limpeza.",
+  "6e40e558be2ad7a7": "Baixe um modelo de voz local no computador da conversa para transcrever gravações.",
   "0e41d5b23fff4d46": "Instruções",
   "ce53e96e7b145637": "Suas próprias instruções para a limpeza.",
   "0c21176a74dca79a": "Corrige pontuação, números, listas e correções faladas.",

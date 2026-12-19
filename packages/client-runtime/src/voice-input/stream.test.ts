@@ -21,7 +21,12 @@ class TestSocket extends EventTarget {
 function connect(
   bufferedAudio?: Float32Array,
   canSend = () => true,
-  wire: { readonly audioEncoding?: "pcm16"; readonly partialText?: boolean } = {},
+  wire: {
+    readonly audioEncoding?: "pcm16";
+    readonly partialText?: boolean;
+    readonly background?: boolean;
+  } = {},
+  extra: { readonly maxPendingBytes?: number } = {},
 ) {
   const socket = new TestSocket();
   const abort = new AbortController();
@@ -31,6 +36,7 @@ function connect(
     url: "wss://environment.test/ws/voice",
     options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
     ...wire,
+    ...extra,
     signal: abort.signal,
     canSend,
     onText,
@@ -144,4 +150,70 @@ it("sends negotiated PCM16 in merged frames and accepts acknowledgements without
   socket.receive({ type: "finished", text: "hello" });
   await expect(final).resolves.toBe("hello");
   expect(onText).not.toHaveBeenCalled();
+});
+
+it("streams raw PCM16 chunks without float conversion", async () => {
+  const { socket, stream, onText } = connect(undefined, undefined, {
+    audioEncoding: "pcm16",
+    partialText: false,
+  });
+  stream.feedPcm16(new Uint8Array([1, 2, 3, 4]));
+  stream.feedPcm16(new Uint8Array([5, 6]));
+  const final = stream.finish();
+  expect(socket.sent).toHaveLength(3);
+  expect(Array.from(socket.sent[0] as Uint8Array)).toEqual([1, 2, 3, 4]);
+  expect(Array.from(socket.sent[1] as Uint8Array)).toEqual([5, 6]);
+  expect(socket.sent[2]).toBe('{"type":"finish"}');
+  socket.receive({ type: "update", revision: 1, text: null });
+  socket.receive({ type: "update", revision: 2, text: null });
+  socket.receive({ type: "finished", text: "raw pcm" });
+  await expect(final).resolves.toBe("raw pcm");
+  expect(onText).not.toHaveBeenCalled();
+});
+
+it("forwards background flag and aborts when maxPendingBytes is exceeded", async () => {
+  const { stream, onError } = connect(
+    undefined,
+    undefined,
+    {
+      audioEncoding: "pcm16",
+      partialText: false,
+      background: true,
+    },
+    { maxPendingBytes: 10 },
+  );
+  // First two frames fill inFlight; next two sit in pending until maxPendingBytes trips.
+  stream.feedPcm16(new Uint8Array(4));
+  stream.feedPcm16(new Uint8Array(4));
+  stream.feedPcm16(new Uint8Array(6));
+  expect(stream.pendingBytes()).toBe(6);
+  stream.feedPcm16(new Uint8Array(6));
+  expect(onError).toHaveBeenCalledTimes(1);
+  expect(stream.pendingBytes()).toBe(0);
+  await expect(stream.finish()).rejects.toThrow();
+});
+
+it("closes a late-opening socket that was cancelled while connecting", async () => {
+  const socket = new TestSocket();
+  let closeCalls = 0;
+  socket.close = () => {
+    closeCalls += 1;
+  };
+  const abortController = new AbortController();
+  const stream = openSpeechStream({
+    url: "ws://example.test/api/speech/stream",
+    options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    signal: abortController.signal,
+    canSend: () => true,
+    onText: () => {},
+    onError: () => {},
+    createSocket: () => socket as unknown as WebSocket,
+  });
+  stream.cancel();
+  expect(closeCalls).toBe(1);
+  // Simulate Android WebSocketModule firing open after an earlier CONNECTING close() was ignored.
+  socket.dispatchEvent(new Event("open"));
+  expect(closeCalls).toBe(2);
+  expect(socket.sent).toHaveLength(0);
+  await expect(stream.finish()).rejects.toThrow();
 });

@@ -3,6 +3,8 @@
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",
   "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
+  "2bded50e714e9581": "Transcrire les enregistrements envoyés",
+  "d9b05db0cf39f748": "Ajoute une transcription sous les enregistrements envoyés depuis cet appareil. L’ordinateur du fil les transcrit. L’agent ne reçoit que l’audio.",
   "50b334d6f70f8d11": "Audio brut",
   "58340a699c9ec941": "Discussion annexe",
   "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
@@ -11053,6 +11055,8 @@
     }
   ],
   "31c5a7eb89641aba": "Modifier à partir d’ici",
+  "3a3db578eb715382": "Transcription…",
+  "9bd0e91c7f40b683": "Impossible de transcrire",
   "918cd5477d0c0e9b": "Afficher le message complet",
   "b11d48e47593e6a3": ["Entrée de l’outil\n", ["input"]],
   "7a9c5b35707022e9": [
@@ -21123,6 +21127,7 @@
   "4aff6a945816a99f": "Noms et termes à orthographier à votre façon, enregistrés sur cet appareil.",
   "745975a3581da25c": "Nettoyer les transcriptions",
   "5d9225bd1bc83965": "Désactivé par défaut. Envoie la transcription et le texte du brouillon voisin, jamais l’audio, au modèle de nettoyage.",
+  "6e40e558be2ad7a7": "Téléchargez un modèle vocal local sur l’ordinateur du fil pour transcrire les enregistrements.",
   "0e41d5b23fff4d46": "Instructions",
   "ce53e96e7b145637": "Vos propres instructions de nettoyage.",
   "0c21176a74dca79a": "Corriger la ponctuation, les nombres, les listes et les corrections dictées.",

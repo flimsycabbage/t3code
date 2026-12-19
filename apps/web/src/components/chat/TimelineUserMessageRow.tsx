@@ -1,3 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { attachmentEnvironment, requestVoiceCaption } from "../../state/attachments";
+import { useEnvironmentScope } from "../../state/session";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -7,11 +11,14 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type EnvironmentId,
   type EnvironmentMachineKind,
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
+  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -787,12 +794,9 @@ function UserTimelineRow({
         ? ""
         : reference.label,
     ).trim() === "";
-  const audioOnly =
-    !folded &&
-    userMessage.attribution !== "guest" &&
-    userAudio.length > 0 &&
-    regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
-      0 &&
+  const standaloneAudio = !folded && userMessage.attribution !== "guest" && userAudio.length > 0;
+  const hasNonAudioText =
+    standaloneAudio &&
     replaceComposerContextReferences(resolvedContext.text, (reference) =>
       attachmentReferences.some(
         (attached) =>
@@ -801,14 +805,17 @@ function UserTimelineRow({
       )
         ? ""
         : reference.label,
-    ).trim() === "";
+    ).trim() !== "";
+  const hasMainTextContent =
+    hasNonAudioText || body.quotes.length > 0 || unknownAttachments.length > 0;
+  const audioOnly = standaloneAudio && !hasMainTextContent;
+  const audioAboveText = standaloneAudio && hasMainTextContent;
   // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
   const filesAboveText =
-    !folded &&
-    userMessage.attribution !== "guest" &&
-    !fileCardsOnly &&
-    !audioOnly &&
-    otherUserFiles.length > 0;
+    !folded && userMessage.attribution !== "guest" && !fileCardsOnly && otherUserFiles.length > 0;
+  const voiceAttachmentIds = userAudio.flatMap((file) =>
+    voiceMessageDuration(file) !== null && file.downloadable !== false ? [file.id] : [],
+  );
   const fileCopyMarkdown = (file: ChatFileAttachment) =>
     attachmentReferences.find((reference) => reference.attachmentId === file.id)?.source;
   const plainText = replaceComposerContextReferences(
@@ -1101,18 +1108,40 @@ function UserTimelineRow({
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
-        {copyText && (
-          <MessageCopyButton
-            text={contextClipboardFragment ? copyText : plainText}
-            {...(contextClipboardFragment
-              ? {
-                  extraFlavors: {
-                    [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
-                  },
-                }
-              : {})}
-            variant="ghost"
+        {audioOnly && voiceAttachmentIds.length > 0 ? (
+          <VoiceCaptionsCopyButton
+            environmentId={ctx.activeThreadEnvironmentId}
+            attachmentIds={voiceAttachmentIds}
+            fallback={
+              copyText ? (
+                <MessageCopyButton
+                  text={contextClipboardFragment ? copyText : plainText}
+                  {...(contextClipboardFragment
+                    ? {
+                        extraFlavors: {
+                          [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
+                        },
+                      }
+                    : {})}
+                  variant="ghost"
+                />
+              ) : null
+            }
           />
+        ) : (
+          copyText && (
+            <MessageCopyButton
+              text={contextClipboardFragment ? copyText : plainText}
+              {...(contextClipboardFragment
+                ? {
+                    extraFlavors: {
+                      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
+                    },
+                  }
+                : {})}
+              variant="ghost"
+            />
+          )
         )}
         {promptLink !== null && (
           <MessageCopyButton
@@ -1185,10 +1214,54 @@ function UserTimelineRow({
           />
         </div>
       ) : null}
+      {audioAboveText ? (
+        <div className="flex max-w-[80%] flex-col items-end gap-2">
+          {mediaAboveText || filesAboveText ? null : (
+            <MessageAuthorHeading>
+              {gt({ context: "author of the user's own message" })`You`}
+            </MessageAuthorHeading>
+          )}
+          {userAudio.map((file) => (
+            <div key={file.id} className="flex max-w-full min-w-0 flex-col items-end gap-1">
+              <InlineAudioPreview
+                name={file.name}
+                voiceDuration={voiceMessageDuration(file)}
+                variant="bubble"
+                environmentId={ctx.activeThreadEnvironmentId}
+                resource={
+                  file.downloadable === false
+                    ? undefined
+                    : {
+                        _tag: "attachment",
+                        attachmentId: file.id,
+                        fileName: file.name,
+                        mimeType: file.mimeType,
+                        disposition: "inline",
+                      }
+                }
+                onOpen={file.downloadable === false ? undefined : () => ctx.onFileOpen(file)}
+              />
+              {voiceMessageDuration(file) !== null &&
+              file.downloadable !== false &&
+              ctx.threadRef ? (
+                <VoiceCaption
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  threadId={ctx.threadRef.threadId}
+                  messageId={row.message.id}
+                  attachmentId={file.id}
+                  standalone
+                  groupedWithNext
+                />
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div
         className={cn(
           "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
-          (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
+          (mediaAboveText || filesAboveText || audioAboveText || row.groupedWithPrevious) &&
+            "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
@@ -1200,7 +1273,7 @@ function UserTimelineRow({
         data-user-message-bubble=""
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
-        {mediaAboveText || filesAboveText ? null : (
+        {mediaAboveText || filesAboveText || audioAboveText ? null : (
           <MessageAuthorHeading>
             {folded
               ? senderLabel
@@ -1232,28 +1305,54 @@ function UserTimelineRow({
               )}
             >
               {!mediaAboveText && mediaBlock}
-              {userAudio.length > 0 ? (
-                <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
+              {!audioAboveText && userAudio.length > 0 ? (
+                <div
+                  className={cn(
+                    "flex max-w-full flex-col",
+                    standaloneAudio ? "items-end gap-2" : "mb-2 gap-1",
+                  )}
+                >
                   {userAudio.map((file) => (
-                    <InlineAudioPreview
+                    <div
                       key={file.id}
-                      name={file.name}
-                      voiceDuration={voiceMessageDuration(file)}
-                      variant={audioOnly ? "bubble" : "chip"}
-                      environmentId={ctx.activeThreadEnvironmentId}
-                      resource={
-                        file.downloadable === false
-                          ? undefined
-                          : {
-                              _tag: "attachment",
-                              attachmentId: file.id,
-                              fileName: file.name,
-                              mimeType: file.mimeType,
-                              disposition: "inline",
-                            }
-                      }
-                      onOpen={file.downloadable === false ? undefined : () => ctx.onFileOpen(file)}
-                    />
+                      className={cn(
+                        "flex max-w-full min-w-0 flex-col gap-1",
+                        standaloneAudio && "items-end",
+                      )}
+                    >
+                      <InlineAudioPreview
+                        name={file.name}
+                        voiceDuration={voiceMessageDuration(file)}
+                        variant={standaloneAudio ? "bubble" : "chip"}
+                        environmentId={ctx.activeThreadEnvironmentId}
+                        resource={
+                          file.downloadable === false
+                            ? undefined
+                            : {
+                                _tag: "attachment",
+                                attachmentId: file.id,
+                                fileName: file.name,
+                                mimeType: file.mimeType,
+                                disposition: "inline",
+                              }
+                        }
+                        onOpen={
+                          file.downloadable === false ? undefined : () => ctx.onFileOpen(file)
+                        }
+                      />
+                      {voiceMessageDuration(file) !== null &&
+                      file.downloadable !== false &&
+                      ctx.threadRef ? (
+                        <VoiceCaption
+                          environmentId={ctx.activeThreadEnvironmentId}
+                          threadId={ctx.threadRef.threadId}
+                          messageId={row.message.id}
+                          attachmentId={file.id}
+                          standalone={standaloneAudio}
+                          groupedWithNext={row.groupedWithNext === true}
+                        />
+                      ) : null}
+                    </div>
                   ))}
                 </div>
               ) : null}
@@ -1472,55 +1571,177 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   markdownCwd: string | undefined;
   collapsible?: boolean;
 }) {
+  if (!props.text.trim() && !props.quotes.length) return null;
+  return (
+    <CollapsibleUserContent
+      collapsible={props.collapsible !== false}
+      hasQuotes={props.quotes.length > 0}
+    >
+      <UserMessageBody
+        text={props.text}
+        renderContextReference={props.renderContextReference}
+        skills={props.skills}
+        markdownCwd={props.markdownCwd}
+      />
+      {props.quotes.map(({ record, start }) => (
+        <div key={start} className="min-w-0">
+          {props.renderContextReference(record)}
+        </div>
+      ))}
+    </CollapsibleUserContent>
+  );
+});
+
+const EMPTY_VOICE_CAPTION_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false));
+const EMPTY_VOICE_ATTACHMENT_IDS: ReadonlyArray<string> = [];
+const selectVoiceCaptionsSupported = (config: ServerConfig | null) =>
+  config?.environment.capabilities.voiceCaptions === true;
+
+function VoiceCaptionsCopyButton(props: {
+  environmentId: EnvironmentId;
+  attachmentIds: ReadonlyArray<string>;
+  fallback?: ReactNode;
+}) {
+  const { environmentId, attachmentIds, fallback } = props;
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    selectVoiceCaptionsSupported,
+  );
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const text = useAtomValue(
+    attachmentEnvironment.voiceCaptionsText({
+      environmentId,
+      attachmentIds: supported && canRead ? attachmentIds : EMPTY_VOICE_ATTACHMENT_IDS,
+    }),
+  );
+  if (!text) return fallback ?? null;
+  return <MessageCopyButton text={text} variant="ghost" />;
+}
+
+function VoiceCaption(props: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  messageId: MessageId;
+  attachmentId: string;
+  standalone: boolean;
+  groupedWithNext: boolean;
+}) {
+  const { environmentId, threadId, messageId, attachmentId } = props;
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    selectVoiceCaptionsSupported,
+  );
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const result = useAtomValue(
+    supported && canRead
+      ? attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } })
+      : EMPTY_VOICE_CAPTION_RESULT_ATOM,
+  );
+  const data = AsyncResult.getOrElse(result, () => null);
+  if (!data || data.status === "none") return null;
+  if (data.status === "running") {
+    return (
+      <div
+        className={cn(
+          "max-w-full text-xs text-muted-foreground",
+          props.standalone ? "pe-1 text-end" : "text-start",
+        )}
+      >
+        <T>Transcribing…</T>
+      </div>
+    );
+  }
+  if (data.status === "failed") {
+    return (
+      <div
+        className={cn(
+          "max-w-full text-xs text-muted-foreground",
+          props.standalone ? "pe-1 text-end" : "text-start",
+        )}
+      >
+        <T>Couldn’t transcribe</T>
+        {canRetry ? (
+          <>
+            {" "}
+            ·{" "}
+            <InlineButton
+              onClick={() =>
+                requestVoiceCaption(environmentId, { threadId, messageId, attachmentId })
+              }
+            >
+              <T>Retry</T>
+            </InlineButton>
+          </>
+        ) : null}
+      </div>
+    );
+  }
+  const body = (
+    <CollapsibleUserContent collapsible caption>
+      <div
+        dir={markdownProseDirection(data.text)}
+        className="text-sm leading-relaxed text-message-foreground whitespace-pre-wrap [overflow-wrap:anywhere] [word-break:break-word] select-text"
+      >
+        {data.text}
+      </div>
+    </CollapsibleUserContent>
+  );
+  if (!props.standalone) {
+    return <div className="max-w-full text-start">{body}</div>;
+  }
+  return (
+    <div
+      className={cn(
+        "min-w-0 max-w-full rounded-2xl rounded-tr-md bg-message p-3 text-start text-message-foreground",
+        props.groupedWithNext && "rounded-br-md",
+      )}
+    >
+      {body}
+    </div>
+  );
+}
+
+function CollapsibleUserContent(props: {
+  collapsible: boolean;
+  hasQuotes?: boolean;
+  caption?: boolean;
+  children: ReactNode;
+}) {
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
-  const hasVisibleBody = props.text.trim().length > 0 || props.quotes.length > 0;
-  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
-    props.collapsible !== false && hasVisibleBody,
-  );
+  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(props.collapsible);
   const isCollapsed = canCollapse && !expanded;
   const showCollapseControl = canCollapse;
 
   return (
     <div>
-      {hasVisibleBody ? (
+      <div
+        ref={props.caption ? undefined : revealRef}
+        className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
+        data-user-message-body={props.caption ? undefined : "true"}
+        data-thread-find-text={props.caption ? undefined : "true"}
+        data-thread-find-fold={props.caption || !isCollapsed ? undefined : ""}
+        data-user-message-collapsed={isCollapsed ? "true" : "false"}
+        data-user-message-collapsible={canCollapse ? "true" : "false"}
+        data-user-message-fade={isCollapsed ? "true" : "false"}
+        style={
+          isCollapsed
+            ? {
+                WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+                maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+              }
+            : undefined
+        }
+      >
         <div
-          ref={revealRef}
-          className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
-          data-user-message-body="true"
-          data-thread-find-text="true"
-          data-thread-find-fold={isCollapsed ? "" : undefined}
-          data-user-message-collapsed={isCollapsed ? "true" : "false"}
-          data-user-message-collapsible={canCollapse ? "true" : "false"}
-          data-user-message-fade={isCollapsed ? "true" : "false"}
-          style={
-            isCollapsed
-              ? {
-                  WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                  maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                }
-              : undefined
-          }
+          ref={contentRef}
+          className={props.hasQuotes ? "flex min-w-0 flex-col gap-2.5" : undefined}
         >
-          <div
-            ref={contentRef}
-            className={props.quotes.length ? "flex min-w-0 flex-col gap-2.5" : undefined}
-          >
-            <UserMessageBody
-              text={props.text}
-              renderContextReference={props.renderContextReference}
-              skills={props.skills}
-              markdownCwd={props.markdownCwd}
-            />
-            {props.quotes.map(({ record, start }) => (
-              <div key={start} className="min-w-0">
-                {props.renderContextReference(record)}
-              </div>
-            ))}
-          </div>
+          {props.children}
         </div>
-      ) : null}
+      </div>
       {showCollapseControl ? (
         <div className="mt-1.5 flex items-center justify-end gap-2" data-user-message-footer="true">
           {showCollapseControl ? (
@@ -1540,7 +1761,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
       ) : null}
     </div>
   );
-});
+}
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 

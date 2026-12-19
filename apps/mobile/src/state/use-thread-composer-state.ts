@@ -1,3 +1,5 @@
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { requestVoiceCaptionsForMessage, voiceCaptionsEnabledAtom } from "./voiceCaptions";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -629,6 +631,14 @@ export function useThreadComposerState(input: {
     }
     // False when the edit was cancelled or begun again meanwhile; its draft is the newer edit's.
     if (finishSave(true)) {
+      if (appAtomRegistry.get(voiceCaptionsEnabledAtom) && draft.attachments.length > 0) {
+        requestVoiceCaptionsForMessage({
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+          messageId: edit.messageId,
+          attachments: draft.attachments.filter((attachment) => attachment.type === "file"),
+        });
+      }
       clearComposerDraft(draftKey, {
         deferAttachmentCleanup: true,
       });
@@ -928,6 +938,10 @@ export function useThreadComposerState(input: {
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({
+      ...(attachments.some((file) => voiceMessageDuration(file) !== null) &&
+      appAtomRegistry.get(voiceCaptionsEnabledAtom)
+        ? { transcribeVoiceAttachments: true }
+        : {}),
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
       messageId,

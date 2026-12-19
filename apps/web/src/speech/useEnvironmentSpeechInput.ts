@@ -50,6 +50,7 @@ import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
   bindAudioGrant,
   chooseAudioDestination,
+  shouldTranscribeRecordings,
   useAudioChoice,
   useRawAudioChoice,
 } from "./voiceConsent";
@@ -236,6 +237,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     (presentation) => {
       const capabilities = presentation?.serverConfig?.environment.capabilities;
       return Boolean(capabilities?.voiceTranscription || capabilities?.cloudVoiceTranscription);
+    },
+  );
+  const draftTranscribesRecordings = useAtomValue(
+    environmentPresentations.presentationAtom(input.environmentId),
+    (presentation) => {
+      const capabilities = presentation?.serverConfig?.environment.capabilities;
+      return capabilities?.voiceCaptions === true && capabilities.voiceTranscription === true;
     },
   );
   const originatingConnection = Option.getOrNull(usePreparedConnection(input.environmentId));
@@ -788,8 +796,23 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     start,
     rawAudio,
     prewarm: useStableCallback(() => {
-      if (rawAudio || !grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle")
+      if (state.phase !== "idle") return;
+      if (rawAudio) {
+        if (
+          canCleanUp &&
+          originatingConnection &&
+          draftTranscribesRecordings &&
+          shouldTranscribeRecordings()
+        ) {
+          prewarmEnvironmentSpeech(
+            originatingConnection,
+            runEnvironmentSpeech,
+            shouldTranscribeRecordings,
+          );
+        }
         return;
+      }
+      if (!grantId || !prepared || cloudProvider || onDevice) return;
       // A cached missing-model status can predate a model selection; the environment decides.
       if (currentStatus?.supported === false) return;
       prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));

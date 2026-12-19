@@ -59,6 +59,7 @@ import {
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import { requestVoiceCaptionsForMessage } from "./voiceCaptions";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
@@ -331,6 +332,12 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   deliveryRevision: number,
   sequence?: number,
 ) {
+  if (queuedMessage.transcribeVoiceAttachments) {
+    requestVoiceCaptionsForMessage({
+      ...queuedMessage,
+      attachments: queuedMessage.attachments.filter((attachment) => attachment.type === "file"),
+    });
+  }
   clearThreadComposerError(
     scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
     queuedMessage.messageId,

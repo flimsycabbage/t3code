@@ -95,6 +95,7 @@ vi.mock("./server", async () => {
   return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
 });
 
+vi.mock("./voiceCaptions", () => ({ requestVoiceCaptionsForMessage: vi.fn() }));
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 
 vi.mock("./orchestration", async () => {

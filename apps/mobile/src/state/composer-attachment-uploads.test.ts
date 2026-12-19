@@ -149,6 +149,7 @@ vi.mock("./attachments", async () => {
     },
   };
 });
+vi.mock("./voiceCaptions", () => ({ requestVoiceCaptionsForMessage: vi.fn() }));
 vi.mock("./assets", () => ({ assetEnvironment: { createUrl: (input: unknown) => input } }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
   const Effect = await import("effect/Effect");

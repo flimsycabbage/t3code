@@ -17,10 +17,14 @@ const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamE
 export function openSpeechStream(input: {
   readonly url: string;
   readonly options: SpeechTranscriptionOptions;
-  /** PCM16 only when the environment's speech status advertises `supportsStreamPcm16`. */
+  /** PCM16 when the environment advertises `voicePcm16` or `supportsStreamPcm16`. */
   readonly audioEncoding?: SpeechAudioEncoding;
   /** False asks the environment to acknowledge audio without transcript text. */
   readonly partialText?: boolean;
+  /** True marks a background caption stream that explicit dictation may preempt. */
+  readonly background?: boolean;
+  /** Bounds queued unsent audio when acknowledgements stall; exceeding it aborts the stream. */
+  readonly maxPendingBytes?: number;
   readonly signal: AbortSignal;
   readonly canSend: () => boolean;
   readonly onText: (text: SpeechStreamText) => void;
@@ -113,16 +117,21 @@ export function openSpeechStream(input: {
     }
   };
   socket.addEventListener("open", () => {
+    if (closed) {
+      // Android WebSocketModule ignores close() before onOpen, so close late-opening sockets here.
+      socket.close();
+      return;
+    }
     if (!input.canSend()) return fail(translatableError(msg("Voice consent was revoked.")));
-    if (!closed)
-      socket.send(
-        JSON.stringify({
-          type: "start",
-          options: input.options,
-          ...(input.audioEncoding === "pcm16" ? { audioEncoding: "pcm16" } : {}),
-          ...(input.partialText === false ? { partialText: false } : {}),
-        }),
-      );
+    socket.send(
+      JSON.stringify({
+        type: "start",
+        options: input.options,
+        ...(input.audioEncoding === "pcm16" ? { audioEncoding: "pcm16" } : {}),
+        ...(input.partialText === false ? { partialText: false } : {}),
+        ...(input.background === true ? { background: true } : {}),
+      }),
+    );
   });
   socket.addEventListener("message", (event) => {
     if (closed) return;
@@ -179,6 +188,13 @@ export function openSpeechStream(input: {
           ? encodeSpeechPcm16(pcm)
           : new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength).slice();
       if (bytes.byteLength > 0) {
+        if (
+          input.maxPendingBytes !== undefined &&
+          pendingBytes + bytes.byteLength > input.maxPendingBytes
+        ) {
+          fail(translatableError(msg("Could not send microphone audio.")));
+          return;
+        }
         pending.push(bytes);
         pendingBytes += bytes.byteLength;
       }
@@ -188,6 +204,24 @@ export function openSpeechStream(input: {
         fail(translatableError(msg("Could not send microphone audio.")));
       }
     },
+    feedPcm16: (pcm: Uint8Array) => {
+      if (closed || finishing || pcm.byteLength === 0) return;
+      if (
+        input.maxPendingBytes !== undefined &&
+        pendingBytes + pcm.byteLength > input.maxPendingBytes
+      ) {
+        fail(translatableError(msg("Could not send microphone audio.")));
+        return;
+      }
+      pending.push(pcm);
+      pendingBytes += pcm.byteLength;
+      try {
+        pump();
+      } catch {
+        fail(translatableError(msg("Could not send microphone audio.")));
+      }
+    },
+    pendingBytes: () => pendingBytes,
     finish: () => {
       finishing = true;
       try {

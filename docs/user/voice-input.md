@@ -6,6 +6,8 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
 
+Turn on **Transcribe sent recordings** under **Raw audio** to add a transcript below recordings you send from this device. It is off by default. The thread’s computer transcribes the recording, and sending doesn’t wait for it. On Android, audio streams to that computer while you record so the transcript is ready sooner; it is discarded if you cancel. On other devices, transcription starts after you send. It needs a [downloaded speech model](#set-up-a-local-transcription-model) there. You can read the transcript on any device connected to the thread. The agent receives your audio and any text you typed, never the transcript.
+
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
 
 - With a ChatGPT sharing connection, Codex uses dictation even when **Raw audio** is on. With a Codex CLI connection, you can send recordings to models that support audio.

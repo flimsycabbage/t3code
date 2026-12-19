@@ -3,6 +3,8 @@
   "86e2b95d33827ca8": "Röstinställningar",
   "fb3692e31c480e22": "Spela in ljud",
   "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",
+  "2bded50e714e9581": "Transkribera skickade inspelningar",
+  "d9b05db0cf39f748": "Lägger till en transkription under inspelningar som du skickar från den här enheten. Trådens dator transkriberar dem. Agenten får bara ljudet.",
   "50b334d6f70f8d11": "Originalljud",
   "58340a699c9ec941": "Sidochatt",
   "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
@@ -10941,6 +10943,8 @@
     }
   ],
   "31c5a7eb89641aba": "Redigera härifrån",
+  "3a3db578eb715382": "Transkriberar…",
+  "9bd0e91c7f40b683": "Kunde inte transkribera",
   "918cd5477d0c0e9b": "Visa hela meddelandet",
   "b11d48e47593e6a3": ["Verktygsindata\n", ["input"]],
   "7a9c5b35707022e9": [
@@ -20897,6 +20901,7 @@
   "4aff6a945816a99f": "Namn och termer som ska stavas på ditt sätt, sparade på den här enheten.",
   "745975a3581da25c": "Rensa transkriptioner",
   "5d9225bd1bc83965": "Av som standard. Skickar transkriptionen och närliggande utkasttext, aldrig ljud, till rensningsmodellen.",
+  "6e40e558be2ad7a7": "Ladda ner en lokal talmodell på trådens dator för att transkribera inspelningar.",
   "0e41d5b23fff4d46": "Instruktioner",
   "ce53e96e7b145637": "Dina egna instruktioner för rensning.",
   "0c21176a74dca79a": "Rätta skiljetecken, siffror, listor och muntliga rättelser.",

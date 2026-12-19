@@ -1,5 +1,7 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { attachmentEnvironment } from "../../state/attachments";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -84,6 +86,8 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
@@ -99,6 +103,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -345,6 +350,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
   readEnvironmentScope,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -373,6 +379,7 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { localVoiceCaptionAtom, localVoiceCaptionKey } from "../voice-input/localVoiceCaptions";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -797,6 +804,207 @@ function isMediaAttachment(attachment: ChatAttachment): boolean {
   return (
     isImageAttachment(attachment) ||
     (isFileAttachment(attachment) && videoMimeType(attachment) !== null)
+  );
+}
+
+const EMPTY_VOICE_CAPTION_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false));
+const EMPTY_VOICE_ATTACHMENT_IDS: ReadonlyArray<string> = [];
+const selectVoiceCaptionsSupported = (config: ServerConfig | null) =>
+  config?.environment.capabilities.voiceCaptions === true;
+
+function VoiceCaptionsCopyButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachmentIds: ReadonlyArray<string>;
+  readonly onBeforeCopy: () => void;
+  readonly tintColor: ColorValue;
+}) {
+  const gt = useGT();
+  const { environmentId, attachmentIds } = props;
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    selectVoiceCaptionsSupported,
+  );
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const text = useAtomValue(
+    attachmentEnvironment.voiceCaptionsText({
+      environmentId,
+      attachmentIds: supported && canRead ? attachmentIds : EMPTY_VOICE_ATTACHMENT_IDS,
+    }),
+  );
+  if (!text) return null;
+  return (
+    <CopyTextButton
+      accessibilityLabel={gt`Copy message`}
+      text={text}
+      onBeforeCopy={props.onBeforeCopy}
+      tintColor={props.tintColor}
+      buttonSize={28}
+      iconSize={13}
+    />
+  );
+}
+
+function VoiceCaptionBody(props: {
+  readonly state:
+    | { readonly status: "running" }
+    | { readonly status: "failed" }
+    | { readonly status: "ready"; readonly text: string };
+  readonly recordingKey: string;
+  readonly standalone: boolean;
+  readonly bubbleColor: ColorValue;
+  readonly textStyle: NativeMarkdownTextStyle;
+  readonly availableWidth: number;
+  readonly typographyKey: string;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly onRetry?: () => void;
+}) {
+  const statusClassName = cn(
+    "text-xs",
+    props.standalone ? "text-foreground-muted" : "text-user-bubble-foreground-muted",
+  );
+  if (props.state.status === "running") {
+    return (
+      <View className={cn("max-w-full", props.standalone ? "self-end pr-1" : "mt-1")}>
+        <Text className={statusClassName}>
+          <T>Transcribing…</T>
+        </Text>
+      </View>
+    );
+  }
+  if (props.state.status === "failed") {
+    return (
+      <View
+        className={cn(
+          "max-w-full flex-row items-center gap-2",
+          props.standalone ? "self-end pr-1" : "mt-1",
+        )}
+      >
+        <Text className={statusClassName}>
+          <T>Couldn’t transcribe</T>
+        </Text>
+        {props.onRetry ? (
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={10}
+            className="active:opacity-70"
+            onPress={props.onRetry}
+          >
+            <Text className={cn(statusClassName, "font-t3-medium underline")}>
+              <T>Retry</T>
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+  const content = (
+    <CollapsibleUserMessageBody
+      foldKey={`${props.recordingKey}\0${props.state.text.length}`}
+      availableWidth={props.availableWidth}
+      typographyKey={props.typographyKey}
+      collapsible
+      expanded={props.expanded}
+      onToggle={props.onToggle}
+      bubbleColor={props.bubbleColor}
+    >
+      <Text
+        selectable
+        style={{
+          color: props.textStyle.color,
+          fontSize: props.textStyle.fontSize,
+          lineHeight: props.textStyle.lineHeight,
+          fontFamily: props.textStyle.fontFamily,
+          writingDirection: textDirection(props.state.text),
+        }}
+      >
+        {props.state.text}
+      </Text>
+    </CollapsibleUserMessageBody>
+  );
+  if (!props.standalone) {
+    return <View className="mt-1 max-w-full">{content}</View>;
+  }
+  return (
+    <View
+      className="min-w-0 max-w-full rounded-[20px] px-3.5 py-2.5"
+      style={{ backgroundColor: props.bubbleColor }}
+    >
+      {content}
+    </View>
+  );
+}
+
+function VoiceCaption(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly attachmentId: string | null;
+  readonly attachmentName: string;
+  readonly attachmentSizeBytes: number;
+  readonly standalone: boolean;
+  readonly bubbleColor: ColorValue;
+  readonly textStyle: NativeMarkdownTextStyle;
+  readonly availableWidth: number;
+  readonly typographyKey: string;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const { environmentId, threadId, messageId, attachmentId } = props;
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    selectVoiceCaptionsSupported,
+  );
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canRetry = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const result = useAtomValue(
+    attachmentId !== null && supported && canRead
+      ? attachmentEnvironment.voiceCaption({ environmentId, input: { attachmentId } })
+      : EMPTY_VOICE_CAPTION_RESULT_ATOM,
+  );
+  const recordingKey = localVoiceCaptionKey(
+    environmentId,
+    props.attachmentName,
+    props.attachmentSizeBytes,
+  );
+  const localCaption = useAtomValue(localVoiceCaptionAtom(recordingKey));
+  const serverData = AsyncResult.getOrElse(result, () => null);
+  const data =
+    serverData?.status === "ready" || serverData?.status === "failed"
+      ? serverData
+      : localCaption?.status === "ready"
+        ? localCaption
+        : serverData && serverData.status !== "none"
+          ? serverData
+          : localCaption;
+  if (!data) return null;
+  return (
+    <VoiceCaptionBody
+      state={data}
+      recordingKey={recordingKey}
+      standalone={props.standalone}
+      bubbleColor={props.bubbleColor}
+      textStyle={props.textStyle}
+      availableWidth={props.availableWidth}
+      typographyKey={props.typographyKey}
+      expanded={props.expanded}
+      onToggle={props.onToggle}
+      {...(attachmentId !== null && canRetry
+        ? {
+            onRetry: () => {
+              void runAtomCommand(
+                appAtomRegistry,
+                attachmentEnvironment.transcribeVoiceAttachment,
+                {
+                  environmentId,
+                  input: { threadId, messageId, attachmentId },
+                },
+                { reportFailure: false, reportDefect: false },
+              );
+            },
+          }
+        : {})}
+    />
   );
 }
 
@@ -2626,7 +2834,9 @@ function renderFeedEntry(
     const presentation = resolveUserMessagePresentation(message);
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
     const attachments = message.attachments ?? [];
-    const pendingAttachments = entry.pendingMessage?.attachments ?? [];
+    // Server attachments replace pending copies immediately during outbox cleanup to prevent double renders.
+    const pendingAttachments =
+      attachments.length > 0 ? [] : (entry.pendingMessage?.attachments ?? []);
     const renderedText = isUser
       ? withoutVoiceReferences(
           presentation.text,
@@ -2711,6 +2921,7 @@ function renderFeedEntry(
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
       const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
+      const bubbleTypographyKey = `${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`;
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
       const senderRef =
@@ -2758,16 +2969,47 @@ function renderFeedEntry(
             context: message.context,
           })
         : null;
-      const voiceOnly =
-        standaloneMedia &&
-        !renderedText.trim() &&
-        visibleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null) &&
-        pendingBubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
+      const isVoiceAttachment = (attachment: ChatAttachment): attachment is ChatFileAttachment =>
+        isFileAttachment(attachment) && voiceMessageDuration(attachment) !== null;
+      const standaloneVoiceAttachments = standaloneMedia
+        ? visibleAttachments.filter(isVoiceAttachment)
+        : [];
+      const nonVoiceVisibleAttachments = standaloneMedia
+        ? visibleAttachments.filter((attachment) => !isVoiceAttachment(attachment))
+        : visibleAttachments;
+      const isPendingVoiceAttachment = (
+        attachment: QueuedThreadMessage["attachments"][number],
+      ): attachment is FileBackedComposerAttachment =>
+        isFileBackedComposerAttachment(attachment) && voiceMessageDuration(attachment) !== null;
+      const pendingVoiceAttachments = standaloneMedia
+        ? pendingBubbleAttachments.filter(isPendingVoiceAttachment)
+        : [];
+      const nonVoicePendingAttachments = standaloneMedia
+        ? pendingBubbleAttachments.filter((attachment) => !isPendingVoiceAttachment(attachment))
+        : pendingBubbleAttachments;
+      const voiceStackItems = [
+        ...pendingVoiceAttachments.map((attachment) => ({ kind: "pending" as const, attachment })),
+        ...standaloneVoiceAttachments.map((attachment) => ({
+          kind: "persisted" as const,
+          attachment,
+        })),
+      ];
+      const voiceStackCounts = new Map<string, number>();
+      const keyedVoiceStackItems = voiceStackItems.map((item) => {
+        const baseKey = `${item.attachment.name}:${item.attachment.sizeBytes}`;
+        const occurrence = voiceStackCounts.get(baseKey) ?? 0;
+        voiceStackCounts.set(baseKey, occurrence + 1);
+        return { ...item, voiceKey: `${baseKey}:${occurrence}` };
+      });
+      const hasVoiceStack = keyedVoiceStackItems.length > 0;
+      const voiceAttachmentIds = visibleAttachments.flatMap((attachment) =>
+        isVoiceAttachment(attachment) ? [attachment.id] : [],
+      );
       const hasBubble =
         fileCards === null &&
         (foldRowId !== null ||
           renderedText.trim().length > 0 ||
-          visibleAttachments.length + pendingBubbleAttachments.length > 0);
+          nonVoiceVisibleAttachments.length + nonVoicePendingAttachments.length > 0);
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
@@ -2784,7 +3026,7 @@ function renderFeedEntry(
           ) : null}
           {mediaAttachments.length + pendingMedia.length > 0 ? (
             <View
-              className={hasBubble ? "mb-2" : undefined}
+              className={hasVoiceStack || hasBubble ? "mb-2" : undefined}
               style={{ width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
             >
               <UserMessageMedia
@@ -2827,11 +3069,57 @@ function renderFeedEntry(
               })}
             </View>
           ) : null}
+          {hasVoiceStack ? (
+            <View
+              className={cn("items-end gap-3", hasBubble && "mb-2")}
+              style={{ maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
+            >
+              {keyedVoiceStackItems.map((item) => {
+                const captionKey = `caption:${item.voiceKey}`;
+                return (
+                  <View key={item.voiceKey} className="max-w-full items-end gap-2">
+                    {item.kind === "pending" ? (
+                      // Wrapper keeps VoiceMessage's internal self-start from overriding items-end.
+                      <View>
+                        <ThreadInlineFilePreview
+                          source={{ kind: "document", attachment: item.attachment }}
+                          voiceDuration={voiceMessageDuration(item.attachment)}
+                          onPlaybackStart={props.onPlaybackStart}
+                        />
+                      </View>
+                    ) : (
+                      <MessageAttachmentFile
+                        environmentId={props.environmentId}
+                        attachment={item.attachment}
+                        onPressPreview={props.onPressPreview}
+                        onPlaybackStart={props.onPlaybackStart}
+                      />
+                    )}
+                    <VoiceCaption
+                      environmentId={props.environmentId}
+                      threadId={props.threadId}
+                      messageId={message.id}
+                      attachmentId={item.kind === "persisted" ? item.attachment.id : null}
+                      attachmentName={item.attachment.name}
+                      attachmentSizeBytes={item.attachment.sizeBytes}
+                      standalone
+                      bubbleColor={userBubbleColor}
+                      textStyle={styles.nativeTextStyle}
+                      availableWidth={bubbleContentMaxWidth}
+                      typographyKey={bubbleTypographyKey}
+                      expanded={props.expandedWorkRows[captionKey] ?? false}
+                      onToggle={() => props.onToggleUserMessage(captionKey, entry.id)}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
           {hasBubble ? (
             <View
               className="min-w-0 rounded-[20px]"
               style={{
-                backgroundColor: voiceOnly ? undefined : userBubbleColor,
+                backgroundColor: userBubbleColor,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
@@ -2860,12 +3148,8 @@ function renderFeedEntry(
                 />
               ) : null}
               {bubbleBodyVisible ? (
-                <View
-                  className={
-                    voiceOnly ? "gap-2" : cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")
-                  }
-                >
-                  {pendingBubbleAttachments.map((attachment) =>
+                <View className={cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")}>
+                  {nonVoicePendingAttachments.map((attachment) =>
                     attachment.type === "image" && attachment.uploadedAttachmentId ? (
                       <MessageAttachmentImage
                         key={attachment.id}
@@ -2899,22 +3183,68 @@ function renderFeedEntry(
                         />
                       </Pressable>
                     ) : voiceMessageDuration(attachment) !== null ? (
-                      <ThreadInlineFilePreview
-                        key={attachment.id}
-                        source={{ kind: "document", attachment }}
-                        voiceDuration={voiceMessageDuration(attachment)}
-                        onPlaybackStart={props.onPlaybackStart}
-                      />
+                      <View key={attachment.id} className="max-w-full">
+                        <ThreadInlineFilePreview
+                          source={{ kind: "document", attachment }}
+                          voiceDuration={voiceMessageDuration(attachment)}
+                          onPlaybackStart={props.onPlaybackStart}
+                        />
+                        <VoiceCaption
+                          environmentId={props.environmentId}
+                          threadId={props.threadId}
+                          messageId={message.id}
+                          attachmentId={null}
+                          attachmentName={attachment.name}
+                          attachmentSizeBytes={attachment.sizeBytes}
+                          standalone={false}
+                          bubbleColor={userBubbleColor}
+                          textStyle={styles.nativeTextStyle}
+                          availableWidth={bubbleContentMaxWidth}
+                          typographyKey={bubbleTypographyKey}
+                          expanded={props.expandedWorkRows[`caption:${attachment.id}`] ?? false}
+                          onToggle={() =>
+                            props.onToggleUserMessage(`caption:${attachment.id}`, entry.id)
+                          }
+                        />
+                      </View>
                     ) : (
                       <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
                     ),
                   )}
                   {/* An empty container still takes a gap, which pads every attachment-free bubble. */}
-                  {visibleAttachments.length > 0 ? (
+                  {nonVoiceVisibleAttachments.length > 0 ? (
                     <View
                       className={inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"}
                     >
-                      {visibleAttachments.map((attachment) => {
+                      {nonVoiceVisibleAttachments.map((attachment) => {
+                        if (isVoiceAttachment(attachment)) {
+                          const captionKey = `caption:${attachment.id}`;
+                          return (
+                            <View key={attachment.id} className="max-w-full">
+                              <MessageAttachmentFile
+                                environmentId={props.environmentId}
+                                attachment={attachment}
+                                onPressPreview={props.onPressPreview}
+                                onPlaybackStart={props.onPlaybackStart}
+                              />
+                              <VoiceCaption
+                                environmentId={props.environmentId}
+                                threadId={props.threadId}
+                                messageId={message.id}
+                                attachmentId={attachment.id}
+                                attachmentName={attachment.name}
+                                attachmentSizeBytes={attachment.sizeBytes}
+                                standalone={false}
+                                bubbleColor={userBubbleColor}
+                                textStyle={styles.nativeTextStyle}
+                                availableWidth={bubbleContentMaxWidth}
+                                typographyKey={bubbleTypographyKey}
+                                expanded={props.expandedWorkRows[captionKey] ?? false}
+                                onToggle={() => props.onToggleUserMessage(captionKey, entry.id)}
+                              />
+                            </View>
+                          );
+                        }
                         return isImageAttachment(attachment) ? (
                           <MessageAttachmentImage
                             key={attachment.id}
@@ -2953,7 +3283,7 @@ function renderFeedEntry(
                             : `${props.environmentId}\0${message.id}\0${message.updatedAt}\0${renderedText.length}\0${message.context?.records.length ?? 0}`
                         }
                         availableWidth={bubbleContentMaxWidth}
-                        typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
+                        typographyKey={bubbleTypographyKey}
                         collapsible={foldRowId === null}
                         expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
                         onToggle={() =>
@@ -2980,7 +3310,7 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+            <View className="mt-1 min-h-7 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
@@ -3050,6 +3380,13 @@ function renderFeedEntry(
                           })
                       : undefined
                   }
+                  tintColor={iconSubtleColor}
+                />
+              ) : voiceAttachmentIds.length > 0 ? (
+                <VoiceCaptionsCopyButton
+                  environmentId={props.environmentId}
+                  attachmentIds={voiceAttachmentIds}
+                  onBeforeCopy={props.onCancelPendingWorkRowCopy}
                   tintColor={iconSubtleColor}
                 />
               ) : null}

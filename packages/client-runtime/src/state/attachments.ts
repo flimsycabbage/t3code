@@ -6,6 +6,7 @@ import {
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
   type EnvironmentId,
+  type VoiceCaptionState,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -13,21 +14,63 @@ import * as Exit from "effect/Exit";
 import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
   awaitAtomResult,
   runAtomCommand,
   type AtomCommand,
 } from "./runtime.ts";
 
+const EMPTY_VOICE_CAPTIONS_TEXT_ATOM = Atom.make("").pipe(
+  Atom.withLabel("environment-data:attachments:voice-captions-text:empty"),
+);
+
 export function createAttachmentEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const voiceCaption = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:attachments:voice-caption",
+    tag: WS_METHODS.attachmentsSubscribeVoiceCaption,
+    idleTtlMs: 30_000,
+    completeWhen: (state: VoiceCaptionState) => state.status === "ready",
+    completedTtlMs: 30 * 60_000,
+  });
+  const voiceCaptionsTextFamily = Atom.family((key: string) => {
+    const [environmentId, attachmentIds] = JSON.parse(key) as [
+      EnvironmentId,
+      ReadonlyArray<string>,
+    ];
+    return Atom.make((get) => {
+      const parts: string[] = [];
+      for (const attachmentId of attachmentIds) {
+        const result = get(voiceCaption({ environmentId, input: { attachmentId } }));
+        const data = AsyncResult.getOrElse(result, () => null);
+        if (data?.status === "ready" && data.text.trim().length > 0) parts.push(data.text.trim());
+      }
+      return parts.join("\n\n");
+    }).pipe(
+      Atom.setIdleTTL(30_000),
+      Atom.withLabel(`environment-data:attachments:voice-captions-text:${key}`),
+    );
+  });
   return {
+    voiceCaption,
+    voiceCaptionsText: (target: {
+      readonly environmentId: EnvironmentId;
+      readonly attachmentIds: ReadonlyArray<string>;
+    }) =>
+      target.attachmentIds.length === 0
+        ? EMPTY_VOICE_CAPTIONS_TEXT_ATOM
+        : voiceCaptionsTextFamily(JSON.stringify([target.environmentId, target.attachmentIds])),
+    transcribeVoiceAttachment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:attachments:transcribe-voice",
+      tag: WS_METHODS.attachmentsTranscribeVoice,
+    }),
     createUploadUrl: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:attachments:create-upload-url",
       tag: WS_METHODS.attachmentsCreateUploadUrl,

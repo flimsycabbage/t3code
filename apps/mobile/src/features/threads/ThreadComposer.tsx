@@ -514,6 +514,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       acceptsAudio && rawAudioEnabled
         ? (uri, { signal }) =>
             attachVoiceRecording({
+              environmentId: props.environmentId,
               draftKey: composerDraftKey,
               uri,
               signal,
@@ -528,6 +529,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 ).length;
               },
             })
+        : null,
+    captionEnvironmentId:
+      props.serverConfig?.environment.capabilities.voiceCaptions === true
+        ? props.environmentId
         : null,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,

@@ -1121,6 +1121,14 @@ export async function releaseUnusedComposerAttachmentFiles(
   }
 
   const { removePersistedComposerAttachmentFile } = await import("../lib/composerImages");
+  const { clearLocalVoiceCaptionsForAttachment } =
+    await import("../features/voice-input/localVoiceCaptions");
+  const attachmentsByFileUri = new Map<string, DraftComposerAttachment>();
+  for (const attachment of attachments) {
+    if (attachment.fileUri !== undefined) {
+      attachmentsByFileUri.set(attachment.fileUri, attachment);
+    }
+  }
   for (const fileUri of candidates) {
     // Re-check immediately before deletion; restores or edits can acquire ownership after scanning.
     if (
@@ -1128,6 +1136,10 @@ export async function releaseUnusedComposerAttachmentFiles(
       incomingShareFileUris.has(composerAttachmentFileReferenceKey(fileUri))
     ) {
       continue;
+    }
+    const removedAttachment = attachmentsByFileUri.get(fileUri);
+    if (removedAttachment?.type === "file") {
+      clearLocalVoiceCaptionsForAttachment(removedAttachment.name, removedAttachment.sizeBytes);
     }
     await removePersistedComposerAttachmentFile(fileUri);
   }

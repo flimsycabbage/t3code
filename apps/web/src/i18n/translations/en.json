@@ -3,6 +3,8 @@
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
+  "2bded50e714e9581": "Transcribe sent recordings",
+  "d9b05db0cf39f748": "Adds a transcript under recordings you send from this device. The thread’s computer transcribes them. The agent only gets the audio.",
   "50b334d6f70f8d11": "Raw audio",
   "58340a699c9ec941": "Side chat",
   "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
@@ -10815,6 +10817,8 @@
     }
   ],
   "31c5a7eb89641aba": "Edit from here",
+  "3a3db578eb715382": "Transcribing…",
+  "9bd0e91c7f40b683": "Couldn’t transcribe",
   "918cd5477d0c0e9b": "Show full message",
   "b11d48e47593e6a3": ["Tool input\n", ["input"]],
   "7a9c5b35707022e9": [
@@ -20753,6 +20757,7 @@
   "4aff6a945816a99f": "Names and terms to spell your way, saved on this device.",
   "745975a3581da25c": "Clean up transcripts",
   "5d9225bd1bc83965": "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
+  "6e40e558be2ad7a7": "Download a local speech model on the thread’s computer to transcribe recordings.",
   "0e41d5b23fff4d46": "Instructions",
   "ce53e96e7b145637": "Your own instructions for cleanup.",
   "0c21176a74dca79a": "Fix punctuation, numbers, lists, and spoken corrections.",

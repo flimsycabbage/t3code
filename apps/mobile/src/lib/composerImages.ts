@@ -109,6 +109,26 @@ export async function createGeneratedComposerAttachment(input: {
   };
 }
 
+export async function createComposerAttachmentFromWriter(input: {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly write: (destinationUri: string) => Promise<number>;
+}): Promise<DraftComposerFileAttachment> {
+  const { Directory, File, Paths } = await import("expo-file-system");
+  const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
+  directory.create({ idempotent: true, intermediates: true });
+  const file = new File(directory, `${uuidv4()}-${input.name}`);
+  const sizeBytes = await input.write(file.uri);
+  return {
+    id: uuidv4(),
+    type: "file",
+    name: input.name,
+    mimeType: input.mimeType,
+    sizeBytes,
+    fileUri: file.uri,
+  };
+}
+
 export type DraftComposerAttachment = DraftComposerImageAttachment | DraftComposerFileAttachment;
 
 /**
