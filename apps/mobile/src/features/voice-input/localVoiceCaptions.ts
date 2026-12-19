@@ -27,6 +27,7 @@ type LocalVoiceCaptionEntry = (
   readonly sizeBytes: number;
   readonly promise: Promise<LiveVoiceCaptionOutcome>;
   readonly createdAt: number;
+  readonly sent?: boolean;
 };
 
 export function localVoiceCaptionKey(
@@ -133,39 +134,21 @@ export function registerLiveVoiceCaption(
       const existing = current.get(key);
       if (!existing || existing.promise !== promise) return;
       const updated = new Map(current);
-      if (outcome.kind === "text") {
-        const text = normalizeLocalVoiceCaption(outcome.text);
-        if (text) {
-          updated.set(key, {
-            status: "ready",
-            text,
-            state: Object.freeze({ status: "ready", text }),
-            name: existing.name,
-            sizeBytes: existing.sizeBytes,
-            promise,
-            createdAt: existing.createdAt,
-          });
-        } else {
-          updated.set(key, {
-            status: "silence",
-            state: null,
-            name: existing.name,
-            sizeBytes: existing.sizeBytes,
-            promise,
-            createdAt: existing.createdAt,
-          });
-        }
-      } else if (outcome.kind === "silence") {
-        updated.set(key, {
-          status: "silence",
-          state: null,
-          name: existing.name,
-          sizeBytes: existing.sizeBytes,
-          promise,
-          createdAt: existing.createdAt,
-        });
-      } else {
+      if (outcome.kind === "failed") {
         updated.delete(key);
+      } else {
+        const text = outcome.kind === "text" ? normalizeLocalVoiceCaption(outcome.text) : null;
+        updated.set(
+          key,
+          text
+            ? {
+                ...existing,
+                status: "ready",
+                text,
+                state: Object.freeze({ status: "ready", text }),
+              }
+            : { ...existing, status: "silence", state: null },
+        );
       }
       appAtomRegistry.set(localVoiceCaptionsMapAtom, updated);
       scheduleExpiration(updated);
@@ -200,7 +183,7 @@ export function clearLocalVoiceCaptionsForAttachment(name: string, sizeBytes: nu
   let changed = false;
   const updated = new Map<string, LocalVoiceCaptionEntry>();
   for (const [key, entry] of current) {
-    if (entry.name === name && entry.sizeBytes === sizeBytes) {
+    if (!entry.sent && entry.name === name && entry.sizeBytes === sizeBytes) {
       changed = true;
     } else {
       updated.set(key, entry);
@@ -235,6 +218,12 @@ export async function awaitLocalVoiceCaption(
   const key = localVoiceCaptionKey(environmentId, name, sizeBytes);
   const entry = appAtomRegistry.get(localVoiceCaptionsMapAtom).get(key);
   if (!entry || isExpired(entry)) return { kind: "failed" };
+  // Outbox cleanup can release the WAV before the server publishes its transcript.
+  if (!entry.sent) {
+    const next = new Map(appAtomRegistry.get(localVoiceCaptionsMapAtom));
+    next.set(key, { ...entry, sent: true });
+    appAtomRegistry.set(localVoiceCaptionsMapAtom, next);
+  }
   if (entry.status === "ready") return { kind: "text", text: entry.text };
   if (entry.status === "silence") return { kind: "silence" };
   let timer: ReturnType<typeof setTimeout> | undefined;

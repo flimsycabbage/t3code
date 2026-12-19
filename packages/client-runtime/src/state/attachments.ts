@@ -7,10 +7,12 @@ import {
   type AttachmentDeleteInput,
   type EnvironmentId,
   type VoiceCaptionState,
+  type TranscribeVoiceAttachmentInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Schedule from "effect/Schedule";
 import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -58,6 +60,22 @@ export function createAttachmentEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:attachments:voice-captions-text:${key}`),
     );
   });
+  const transcribeVoiceAttachment = createEnvironmentRpcCommand(runtime, {
+    label: "environment-command:attachments:transcribe-voice",
+    tag: WS_METHODS.attachmentsTranscribeVoice,
+  });
+  function requestVoiceCaption(
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    input: TranscribeVoiceAttachmentInput,
+    canSend: () => boolean,
+  ) {
+    Effect.runFork(
+      Effect.suspend(() =>
+        canSend() ? transcribeVoiceAttachment.run(registry, { environmentId, input }) : Effect.void,
+      ).pipe(Effect.retry({ times: 1, schedule: Schedule.spaced("2 seconds") }), Effect.ignore),
+    );
+  }
   return {
     voiceCaption,
     voiceCaptionsText: (target: {
@@ -67,10 +85,8 @@ export function createAttachmentEnvironmentAtoms<R, E>(
       target.attachmentIds.length === 0
         ? EMPTY_VOICE_CAPTIONS_TEXT_ATOM
         : voiceCaptionsTextFamily(JSON.stringify([target.environmentId, target.attachmentIds])),
-    transcribeVoiceAttachment: createEnvironmentRpcCommand(runtime, {
-      label: "environment-command:attachments:transcribe-voice",
-      tag: WS_METHODS.attachmentsTranscribeVoice,
-    }),
+    transcribeVoiceAttachment,
+    requestVoiceCaption,
     createUploadUrl: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:attachments:create-upload-url",
       tag: WS_METHODS.attachmentsCreateUploadUrl,

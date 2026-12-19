@@ -1003,7 +1003,7 @@ const make = Effect.gen(function* () {
     const received: Float32Array[] = [];
     let retriedOnCpu = false;
     const shouldRetainForRetry = () =>
-      !running && !retriedOnCpu && canRetryOnCpu(settings.speechAcceleration, streamModel);
+      !retriedOnCpu && canRetryOnCpu(settings.speechAcceleration, streamModel);
     const recoverOnCpu = async (cause: unknown) => {
       started = false;
       if (closed || signal.aborted || retriedOnCpu) throw cause;

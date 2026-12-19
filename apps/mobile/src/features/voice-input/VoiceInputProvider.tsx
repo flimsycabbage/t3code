@@ -255,6 +255,9 @@ export const voiceInputAtom = Atom.make((get) => {
   get.subscribe(voiceRouteAtom, () => {
     if (!session.getSnapshot().rawAudio) session.controller.cancel();
   });
+  get.subscribe(voiceCaptionsEnabledAtom, (enabled) => {
+    if (!enabled) cancelActiveLiveVoiceCaption();
+  });
   get.subscribe(rawAudioChoiceAtom, (enabled) => {
     const { rawAudio, state } = session.getSnapshot();
     if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {

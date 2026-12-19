@@ -10,6 +10,9 @@ import {
 
 describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
+    expect(decodePreferences(JSON.stringify({ rawAudioEnabled: true })).voiceCaptionsEnabled).toBe(
+      false,
+    );
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
@@ -137,6 +140,7 @@ describe("decodePreferences", () => {
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       dictationEnabled: false,
       rawAudioEnabled: true,
+      voiceCaptionsEnabled: true,
       liveActivitiesEnabled: false,
       notificationsOnlyWhenNeeded: true,
       streamingHapticsEnabled: true,

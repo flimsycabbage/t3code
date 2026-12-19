@@ -355,6 +355,7 @@ function settingsSections(input: {
           title: m(msg("Voice")),
           terms: [
             msg("Raw audio"),
+            msg("Transcribe sent recordings"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
